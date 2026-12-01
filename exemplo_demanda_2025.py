@@ -159,9 +159,8 @@ if __name__ == "__main__":
         if a.startswith("--aquecimento-dias="):
             ent_sem.parametros.aquecimento_s = ent_com.parametros.aquecimento_s = float(a.split("=")[1]) * 86400.0
     if n_rep > 0:
-        aq_extra = (14 * 86400.0) if (ano_todo and ent_sem.parametros.aquecimento_s == 0.0) else None
         ab_mc = comparar_ab_replicacoes(grafo, ent_sem, n_replicacoes=n_rep, estocastico=True,
-                                        aquecimento_extra_s=aq_extra, progresso=True)
+                                        aquecimento_extra_s=None, progresso=True)
         nome_mc = "validacao_2025_monte_carlo.xlsx" if ano_todo else "fev_2025_monte_carlo.xlsx"
         arq_saida = str(Path(pasta_saida) / nome_mc)
         exportar_replicacoes_xlsx(ab_mc, arq_saida)

@@ -464,7 +464,7 @@ def rodar_experimento_sensibilidade(
     meses = None if ano_todo else (2,)
     gerar_planilha_cenario_2025(xlsx_cenario, grafo, meses=meses)
 
-    aq_extra_s = (14 * 86400.0) if ano_todo else None
+    aq_extra_s = None
     usar_pool = paralelo and len(vazoes) > 1
     tarefas = [
         (float(v), gpkg, xlsx_cenario, n_replicacoes, semente_inicial, estocastico, aq_extra_s, not usar_pool)
