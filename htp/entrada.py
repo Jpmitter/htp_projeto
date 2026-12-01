@@ -63,8 +63,9 @@ class ErroEntrada(Exception):
 # Cada tupla é: (chave_na_planilha, campo_em_Parametros, fator_planilha_para_campo, unidade_exibida, descricao).
 # Exemplo: `amarracao_espera_min` (min) * 60.0 -> `amarracao_espera_s` (segundos).
 CAMPOS = [
-    ("vel_carregado_kmh", "vel_carregado_nos", KMH_PARA_NOS, "km/h", "Velocidade do comboio carregado onde o gpkg não fixa limite"),
+    ("vel_carregado_nos", "vel_carregado_nos", 1.0, "nós", "Velocidade do comboio carregado onde o gpkg não fixa limite"),
     ("vel_vazio_nos", "vel_vazio_nos", 1.0, "nós", "Velocidade do comboio vazio onde o gpkg não fixa limite"),
+    ("vel_ponte_nos", "vel_ponte_nos", 1.0, "nós", "Velocidade máxima sob pontes (vale para carregado e vazio)"),
     ("vel_max_margem_nos", "vel_max_margem_nos", 1.0, "nós", "Máximo na navegação a 150 m da margem (vale sempre)"),
     ("vel_min_nos", "vel_min_nos", 1.0, "nós", "Piso ao reduzir velocidade antes de zona crítica (etapa 7)"),
     ("eclusa_portao_montante_min", "eclusa_portao_montante_s", 60.0, "min", "Aproximação e fechamento do portão a montante (por câmara)"),
@@ -111,7 +112,7 @@ OPCOES_PARAM = {
 # Parâmetros que aceitam amostragem estocástica na aba `Parametros` e seus placeholders triangulares (min, max).
 # `valor` na planilha é usado como moda na distribuição triangular (ou valor determinístico quando `estocastico_ativo = nao`).
 CAMPOS_ESTOCASTICOS: tuple[str, ...] = (
-    "vel_carregado_kmh",
+    "vel_carregado_nos",
     "vel_vazio_nos",
     "eclusa_fator_enchimento",
     "eclusa_portao_montante_min",
@@ -125,11 +126,12 @@ CAMPOS_ESTOCASTICOS: tuple[str, ...] = (
     "terminal_tampar_min",
     "terminal_amarrar_comboio_min",
 )
-_CHAVES_POSITIVAS_EST = frozenset({"vel_carregado_kmh", "vel_vazio_nos", "eclusa_fator_enchimento", "terminal_fator_vazao"})
+_CHAVES_POSITIVAS_EST = frozenset({"vel_carregado_nos", "vel_vazio_nos", "eclusa_fator_enchimento", "terminal_fator_vazao"})
 _MAPA_CAMPO_FATOR: dict[str, tuple[str, float]] = {c[0]: (c[1], c[2]) for c in CAMPOS}
+_MAPA_CAMPO_FATOR["vel_carregado_kmh"] = ("vel_carregado_nos", KMH_PARA_NOS)
 
 DISTRIBUICOES_PLACEHOLDER: dict[str, tuple[str, float, float]] = {
-    "vel_carregado_kmh": ("triangular", 8.5, 11.0),
+    "vel_carregado_nos": ("triangular", 8.5 * KMH_PARA_NOS, 11.0 * KMH_PARA_NOS),
     "vel_vazio_nos": ("triangular", 7.0, 9.0),
     "eclusa_fator_enchimento": ("triangular", 0.90, 1.15),
     "eclusa_portao_montante_min": ("triangular", 4.0, 7.0),
@@ -150,7 +152,7 @@ COL_TERM = ["estrutura_id", "nome", "vazao_t_h", "observacao"]
 COL_OMISSOS = ["arco", "id_regra_npcf", "rio_ramal", "estrutura_id", "estrutura_nome", "base_normativa", "obs",
                "comp_max_m", "boca_max_m", "calado_max_m", "vel_max_nos"]
 COL_EMB = ["tipo", "modelo_id", "comp_m", "boca_m", "calado_carregada_m", "calado_vazia_m", "capacidade_t",
-           "vel_carregado_kmh", "vel_vazio_nos", "observacao"]
+           "vel_carregado_nos", "vel_vazio_nos", "observacao"]
 COL_COMB = ["prefixo", "empresa", "quantidade", "empurrador_modelo", "coluna_1", "coluna_2", "coluna_3", "coluna_4"]
 COL_RIOS = ["rio_ramal", "km_crescente", "observacao"]
 COL_VIAG = ["viagem_id", "comboio_id", "origem", "destino", "partida_min", "carregado", "volta"]
@@ -271,7 +273,7 @@ def criar_planilha_modelo(caminho: str, grafo: Grafo, params: Optional[Parametro
         elif campo in ("semente", "duplo_tiete_linhas"):
             v = int(v)
         else:
-            v = round(v / fator, 6)
+            v = round(v / fator, 15)
         dist, p1, p2 = (DISTRIBUICOES_PLACEHOLDER.get(chave, (None, None, None))
                         if incluir_distribuicoes else (None, None, None))
         ws.append([chave, v, unidade, desc, dist, p1, p2])
@@ -522,9 +524,15 @@ def carregar_entrada(caminho: str, grafo: Grafo) -> Entrada:
     for n, d in _linhas(wb, "Parametros", COL_PARAM, erros):
         linhas_param.append((n, d))
         valores[str(d["chave"]).strip()] = (n, d.get("valor"))
-    # Retrocompatibilidade com planilhas antigas que usavam `amarracao_desmembramento_min`.
+    # Retrocompatibilidade com planilhas antigas que usavam `amarracao_desmembramento_min` ou `vel_carregado_kmh`.
     if "amarracao_espera_min" not in valores and "amarracao_desmembramento_min" in valores:     # nome antigo
         valores["amarracao_espera_min"] = valores["amarracao_desmembramento_min"]
+    if "vel_carregado_nos" not in valores and "vel_carregado_kmh" in valores:
+        n_leg, v_leg = valores["vel_carregado_kmh"]
+        try:
+            valores["vel_carregado_nos"] = (n_leg, float(str(v_leg).replace(",", ".")) * KMH_PARA_NOS)
+        except (TypeError, ValueError):
+            valores["vel_carregado_nos"] = (n_leg, v_leg)
     campos = {}
     for chave, campo, fator, _, _ in CAMPOS:
         if chave not in valores:
@@ -553,10 +561,10 @@ def carregar_entrada(caminho: str, grafo: Grafo) -> Entrada:
     perfil_est = PerfilEstocastico()
     for n, d in linhas_param:
         ch = str(d["chave"]).strip()
-        permitir = ch in CAMPOS_ESTOCASTICOS
+        permitir = ch in CAMPOS_ESTOCASTICOS or ch == "vel_carregado_kmh"
         campo, fator = _MAPA_CAMPO_FATOR.get(ch, (ch, 1.0))
         val_pl = (campos[campo] / fator) if (permitir and campo in campos) else None
-        min_lim = 0.01 if ch in _CHAVES_POSITIVAS_EST else 0.0
+        min_lim = 0.01 if (ch in _CHAVES_POSITIVAS_EST or ch == "vel_carregado_kmh") else 0.0
         dist = _ler_distribuicao(d, "Parametros", n, val_pl, fator, min_lim, erros,
                                  permitir=permitir, chave_nome=ch)
         if dist is not None:
@@ -612,7 +620,12 @@ def carregar_entrada(caminho: str, grafo: Grafo) -> Entrada:
     # 5. Embarcacoes (catálogo de modelos reutilizáveis de empurradores e chatas)
     modelos_chatas: dict[str, Chata] = {}
     modelos_empurradores: dict[str, Empurrador] = {}
-    for n, d in _linhas(wb, "Embarcacoes", COL_EMB, erros):
+    col_emb = COL_EMB
+    if "Embarcacoes" in wb.sheetnames:
+        cab_emb = {str(c.value).strip() for c in next(wb["Embarcacoes"].iter_rows(min_row=1, max_row=1)) if c.value is not None}
+        if "vel_carregado_nos" not in cab_emb and "vel_carregado_kmh" in cab_emb:
+            col_emb = [c if c != "vel_carregado_nos" else "vel_carregado_kmh" for c in COL_EMB]
+    for n, d in _linhas(wb, "Embarcacoes", col_emb, erros):
         tipo = _norm(d["tipo"]) if d.get("tipo") is not None else ""
         ident = str(d.get("modelo_id") or "").strip()
         if not ident:
@@ -626,7 +639,11 @@ def carregar_entrada(caminho: str, grafo: Grafo) -> Entrada:
         cal = _num(d, "calado_carregada_m", "Embarcacoes", n, erros, minimo=0.01)
         vaz = _num(d, "calado_vazia_m", "Embarcacoes", n, erros, obrigatorio=False)
         cap = _num(d, "capacidade_t", "Embarcacoes", n, erros, obrigatorio=(tipo == "chata"), minimo=0.01)
-        vc = _num(d, "vel_carregado_kmh", "Embarcacoes", n, erros, obrigatorio=False)
+        if "vel_carregado_nos" in d:
+            vc_nos = _num(d, "vel_carregado_nos", "Embarcacoes", n, erros, obrigatorio=False)
+        else:
+            vc_kmh = _num(d, "vel_carregado_kmh", "Embarcacoes", n, erros, obrigatorio=False)
+            vc_nos = None if vc_kmh is None else vc_kmh * KMH_PARA_NOS
         vv = _num(d, "vel_vazio_nos", "Embarcacoes", n, erros, obrigatorio=False)
         if None in (comp, boca, cal):
             continue
@@ -637,7 +654,7 @@ def carregar_entrada(caminho: str, grafo: Grafo) -> Entrada:
         elif tipo == "empurrador":
             modelos_empurradores[ident] = Empurrador(
                 ident, "", comp, boca_m=boca, calado_m=cal,
-                vel_carregado_nos=None if vc is None else vc * KMH_PARA_NOS, vel_vazio_nos=vv,
+                vel_carregado_nos=vc_nos, vel_vazio_nos=vv,
             )
         else:
             erros.append(f"aba Embarcacoes, linha {n}: tipo deve ser chata ou empurrador ({d['tipo']!r})")

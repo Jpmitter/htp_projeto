@@ -7,7 +7,8 @@ e NÓS (`*_nos`); a conversão de minutos e km/h ocorre na leitura da planilha (
 from dataclasses import dataclass
 
 # Fator exato: 1 nó náutico = 1,852 km/h => 1 km/h = (1 / 1,852) nós.
-KMH_PARA_NOS = 1 / 1.852
+NOS_PARA_KMH = 1.852
+KMH_PARA_NOS = 1 / NOS_PARA_KMH
 
 # Opções válidas para os parâmetros categóricos (validados na leitura da aba `Parametros`).
 OPCOES_POLITICA_ECLUSA = ("fifo", "mesmo_nivel", "vazio_descendo", "descendo_primeiro")
@@ -43,8 +44,9 @@ class Parametros:
     eclusa_fator_enchimento: float = 1.0       # Fator multiplicativo nominal sobre `Ecl_Tempo_Enchimento_min` do gpkg
     terminal_fator_vazao: float = 1.0          # Fator multiplicativo nominal sobre `vazao_t_h` dos terminais
     custo_desmembramento_s: float = 0.0        # Penalidade no Dijkstra por arco que exige desmembrar (só desempata rotas)
-    vel_carregado_nos: float = 10.0 * KMH_PARA_NOS   # 10 km/h ≈ 5,40 nós (vale onde o .gpkg não fixa velocidade)
-    vel_vazio_nos: float = 8.0                       # 8,0 nós (vale onde o .gpkg não fixa velocidade)
+    vel_carregado_nos: float = 10.0 * KMH_PARA_NOS   # 10 km/h = 10/1,852 ≈ 5,3996 nós (onde o .gpkg não fixa limite)
+    vel_vazio_nos: float = 8.0                       # 8,0 nós (onde o .gpkg não fixa limite)
+    vel_ponte_nos: float = 3.88                      # Teto explícito sob pontes (carregado e vazio)
 
     # --- Eclusagem e amarrações (etapas 5 e 6) ---
     # Nota: enchimento/esvaziamento agora vem direto do .gpkg v11 (`Ecl_Tempo_Enchimento_min`).

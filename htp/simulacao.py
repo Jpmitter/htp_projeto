@@ -221,7 +221,8 @@ def percorrer_arcos(env: simpy.Environment, comboio: Comboio, nos: list[str], ct
     for idx, (u, v) in enumerate(pares):
         arco = ctx.grafo.arco_entre(u, v)
         lim = ctx.grafo.limites(arco.nome, ctx.grafo.sentido_corrente(arco.nome, u))
-        vel = velocidade_efetiva(comboio, lim, ctx.params, carregado, vel_comboio_nos=vel_sort)
+        teto = ctx.params.vel_ponte_nos if arco.tipo_topologico == "Transposicao Ponte" else None
+        vel = velocidade_efetiva(comboio, lim, ctx.params, carregado, teto_nos=teto, vel_comboio_nos=vel_sort)
         if fator_vel < 1.0:                                   # reduz antes de zona crítica, nunca abaixo de vel_min_nos
             reduzida = max(vel.nos * fator_vel, min(ctx.params.vel_min_nos, vel.nos))
             vel = Velocidade(reduzida, "zona_critica" if reduzida < vel.nos else vel.limitada_por, vel.assumida)

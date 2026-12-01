@@ -103,7 +103,7 @@ def test_validacao_erros_distribuicao_na_planilha(tmp_path, grafo):
     editar(arq, "Parametros", "chave", "semente", "parametro_1", 1)
     editar(arq, "Parametros", "chave", "semente", "parametro_2", 5)
     editar(arq, "Parametros", "chave", "vel_vazio_nos", "parametro_1", 12.0)   # p1 > p2 (p2=9)
-    editar(arq, "Parametros", "chave", "vel_carregado_kmh", "valor", 20.0)     # fora de [8.5, 11.0]
+    editar(arq, "Parametros", "chave", "vel_carregado_nos", "valor", 20.0)     # fora de [8.5/1.852, 11.0/1.852]
     editar(arq, "Parametros", "chave", "terminal_tampar_min", "distribuicao", None)  # p1/p2 com dist vazia
 
     with pytest.raises(ErroEntrada) as exc:

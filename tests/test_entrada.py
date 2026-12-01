@@ -131,9 +131,9 @@ def test_trechos_omissos_vazio_nao_bloqueia_e_preenchido_restringe_sem_mutar_gra
 
 
 def test_velocidade_do_comboio_vem_da_planilha(planilha, grafo):
-    editar(planilha, "Parametros", "chave", "vel_carregado_kmh", "valor", 12)
+    editar(planilha, "Parametros", "chave", "vel_carregado_nos", "valor", 6.5)
     e = carregar_entrada(str(planilha), grafo)
-    assert e.parametros.vel_carregado_nos == pytest.approx(12 / 1.852)
+    assert e.parametros.vel_carregado_nos == pytest.approx(6.5)
 
 
 def test_terminal_aceita_acento_e_caixa(planilha, grafo):

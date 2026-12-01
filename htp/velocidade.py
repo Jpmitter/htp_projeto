@@ -15,8 +15,8 @@ from .frota import Comboio
 from .limites import LimitesArco
 from .parametros import Parametros
 
-# Conversão física exata: 1 nó náutico = 1852 m / 3600 s ≈ 0,514444 m/s.
-NO_PARA_MS = 0.514444
+# Conversão física exata: 1 nó náutico = 1852 m / 3600 s = 0,514444... m/s.
+NO_PARA_MS = 1852 / 3600
 
 
 @dataclass(frozen=True)
