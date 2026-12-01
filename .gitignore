@@ -1,0 +1,42 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Ambientes virtuais
+.venv/
+venv/
+env/
+ENV/
+
+# Testes e cobertura
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# Configuracoes locais de editores
+.vscode/
+.idea/
+
+# Resultados gerados pelos exemplos e experimentos
+/saidas/
+
+# Arquivos temporarios e de sistema
+*.log
+*.tmp
+*.bak
+*~
+~$*.xlsx
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Arquivos temporarios de bancos de dados e GIS
+*.gpkg-wal
+*.gpkg-shm
+*.sqlite-wal
+*.sqlite-shm
+
+# Jupyter
+.ipynb_checkpoints/
