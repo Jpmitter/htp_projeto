@@ -65,7 +65,8 @@ class ErroEntrada(Exception):
 CAMPOS = [
     ("vel_carregado_nos", "vel_carregado_nos", 1.0, "nós", "Velocidade do comboio carregado onde o gpkg não fixa limite"),
     ("vel_vazio_nos", "vel_vazio_nos", 1.0, "nós", "Velocidade do comboio vazio onde o gpkg não fixa limite"),
-    ("vel_ponte_nos", "vel_ponte_nos", 1.0, "nós", "Velocidade máxima sob pontes (vale para carregado e vazio)"),
+    ("vel_ponte_carregado_nos", "vel_ponte_carregado_nos", 1.0, "nós", "Velocidade máxima sob pontes com comboio carregado (NPCF-TP: 2,91 nós)"),
+    ("vel_ponte_vazio_nos", "vel_ponte_vazio_nos", 1.0, "nós", "Velocidade máxima sob pontes com comboio vazio/escoteiro (NPCF-TP: 3,88 nós)"),
     ("vel_max_margem_nos", "vel_max_margem_nos", 1.0, "nós", "Máximo na navegação a 150 m da margem (vale sempre)"),
     ("vel_min_nos", "vel_min_nos", 1.0, "nós", "Piso ao reduzir velocidade antes de zona crítica (etapa 7)"),
     ("eclusa_portao_montante_min", "eclusa_portao_montante_s", 60.0, "min", "Aproximação e fechamento do portão a montante (por câmara)"),

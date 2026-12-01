@@ -16,9 +16,85 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING, Optional
 
+from .demanda import dias_do_mes, segundos_inicio_mes
+
 if TYPE_CHECKING:
     from .log import LogEventos
     from .simulacao import Contexto
+
+_MESES_CURTOS = {
+    1: "Jan", 2: "Fev", 3: "Mar", 4: "Abr", 5: "Mai", 6: "Jun",
+    7: "Jul", 8: "Ago", 9: "Set", 10: "Out", 11: "Nov", 12: "Dez",
+}
+
+
+def _decompor_segmentos_viagem(segs: list, dist_efetiva_km: float, dist_rota_km: float,
+                               tempo_ciclo_s: float) -> dict:
+    """Consolida tempos por categoria (C13) e velocidades comerciais / obras de arte (C14) de uma viagem."""
+    nav_livre_s = sum(float(s.detalhes.get("navegacao_livre_s", 0.0)) for s in segs)
+    esp_zona_s = sum(float(s.detalhes.get("espera_zona_s", 0.0)) for s in segs)
+    fila_orig_s = sum(float(s.detalhes.get("fila_s", 0.0)) for s in segs
+                      if s.detalhes.get("tipo_segmento") == "terminal"
+                      and s.detalhes.get("operacao_terminal") == "carregamento")
+    fila_dest_s = sum(float(s.detalhes.get("fila_s", 0.0)) for s in segs
+                      if s.detalhes.get("tipo_segmento") == "terminal"
+                      and s.detalhes.get("operacao_terminal") == "descarregamento")
+    op_term_s = sum(float(s.detalhes.get("operacao_terminal_s", 0.0)) for s in segs
+                    if s.detalhes.get("tipo_segmento") == "terminal")
+    fila_ecl_s = sum(float(s.detalhes.get("fila_s", 0.0)) for s in segs
+                     if s.detalhes.get("tipo_segmento") == "eclusa")
+    transp_ecl_s = sum(float(s.detalhes.get("transposicao_s", 0.0)) for s in segs
+                       if s.detalhes.get("tipo_segmento") == "eclusa")
+    cam_ecl_s = sum(float(s.detalhes.get("camara_s", 0.0)) for s in segs
+                    if s.detalhes.get("tipo_segmento") == "eclusa")
+    aprox_desm_ecl_s = max(0.0, transp_ecl_s - cam_ecl_s)
+    fila_pc_s = sum(float(s.detalhes.get("fila_s", 0.0)) for s in segs
+                    if s.detalhes.get("tipo_segmento") in ("ponte", "canal"))
+    ponte_s = sum(float(s.detalhes.get("transposicao_s", 0.0)) for s in segs
+                  if s.detalhes.get("tipo_segmento") == "ponte")
+    canal_s = sum(float(s.detalhes.get("transposicao_s", 0.0)) for s in segs
+                  if s.detalhes.get("tipo_segmento") == "canal")
+    transp_pc_s = ponte_s + canal_s
+    esp_parc_s = sum(float(s.detalhes.get("espera_parceiro_s", 0.0)) for s in segs)
+    n_desm = sum(1 for s in segs if s.detalhes.get("desmembrou"))
+
+    t_transito_h = (nav_livre_s + transp_ecl_s + transp_pc_s) / 3600.0
+    t_ciclo_livre_h = t_transito_h + (op_term_s / 3600.0)
+    t_ciclo_h = tempo_ciclo_s / 3600.0
+    d_ref = dist_rota_km if dist_rota_km > 0 else dist_efetiva_km
+
+    return {
+        "distancia_efetiva_km": dist_efetiva_km,
+        "distancia_rota_km": d_ref,
+        "n_desmembramentos": n_desm,
+        "navegacao_livre_s": nav_livre_s,
+        "navegacao_livre_h": nav_livre_s / 3600.0,
+        "fila_terminal_origem_s": fila_orig_s,
+        "fila_terminal_origem_h": fila_orig_s / 3600.0,
+        "fila_terminal_destino_s": fila_dest_s,
+        "fila_terminal_destino_h": fila_dest_s / 3600.0,
+        "fila_eclusas_s": fila_ecl_s,
+        "fila_eclusas_h": fila_ecl_s / 3600.0,
+        "fila_pontes_canais_s": fila_pc_s,
+        "fila_pontes_canais_h": fila_pc_s / 3600.0,
+        "operacao_terminal_s": op_term_s,
+        "operacao_terminal_h": op_term_s / 3600.0,
+        "transposicao_eclusa_s": transp_ecl_s,
+        "transposicao_eclusa_h": transp_ecl_s / 3600.0,
+        "transposicao_ponte_canal_s": transp_pc_s,
+        "transposicao_ponte_canal_h": transp_pc_s / 3600.0,
+        "espera_parceiro_s": esp_parc_s,
+        "espera_parceiro_h": esp_parc_s / 3600.0,
+        "espera_zona_s": esp_zona_s,
+        "espera_zona_h": esp_zona_s / 3600.0,
+        "camara_eclusa_s": cam_ecl_s,
+        "aproximacao_desmembramento_eclusa_s": aprox_desm_ecl_s,
+        "ponte_s": ponte_s,
+        "canal_s": canal_s,
+        "vel_comercial_transito_kmh": (d_ref / t_transito_h) if t_transito_h > 0 else 0.0,
+        "vel_comercial_ciclo_livre_kmh": (d_ref / t_ciclo_livre_h) if t_ciclo_livre_h > 0 else 0.0,
+        "vel_comercial_efetiva_kmh": (d_ref / t_ciclo_h) if t_ciclo_h > 0 else 0.0,
+    }
 
 
 def _tempo_espera_pe_por_estrutura(eventos: list, t_aq: float = 0.0,
@@ -58,7 +134,12 @@ def calcular_kpis(log: "LogEventos", horizonte_s: Optional[float] = None,
                   n_bercos: Optional[dict[str, int]] = None,
                   demanda: Optional[dict] = None, aquecimento_s: float = 0.0,
                   nomes_estruturas: Optional[dict[str, str]] = None,
-                  tipos_estruturas: Optional[dict[str, str]] = None) -> dict:
+                  tipos_estruturas: Optional[dict[str, str]] = None,
+                  bissexto: bool = False,
+                  bercos_terminais: Optional[dict[str, list[str]]] = None,
+                  until_s: Optional[float] = None,
+                  mes_inicial: Optional[int] = None,
+                  mes_final: Optional[int] = None) -> dict:
     """Consolida os KPIs completos de uma rodada a partir de `LogEventos`.
 
     Devolve um dicionário com 7 seções:
@@ -120,24 +201,36 @@ def calcular_kpis(log: "LogEventos", horizonte_s: Optional[float] = None,
 
     # -------------------------------------------------------------------------------------- 2. Viagens
     viagens: dict[str, dict] = {}
+    fim_segs = [e for e in evs if e.tipo == "fim_segmento"]
+    segs_por_vid: dict[str, list] = {}
+    for s in fim_segs:
+        vid_s = s.detalhes.get("viagem_id")
+        if vid_s:
+            segs_por_vid.setdefault(vid_s, []).append(s)
+
     inicios_v = [e for e in evs if e.tipo == "inicio_viagem"]
     if inicios_v:
         # Cenários rodados via `executar_viagem` / `rodar_entrada`: 1 entrada por `viagem_id`.
         fins_v = {e.detalhes.get("viagem_id"): e for e in evs if e.tipo == "fim_viagem"}
+        voltas_v = {e.detalhes.get("viagem_id"): e for e in evs if e.tipo == "inicio_volta"}
         for ini in inicios_v:
             vid = ini.detalhes.get("viagem_id") or ini.comboio_id
             fim = fins_v.get(vid)
+            vol_ev = voltas_v.get(vid)
             t0 = ini.t
             t1 = fim.t if fim is not None else max((e.t for e in evs if e.comboio_id == ini.comboio_id), default=t0)
-            # [AUDITORIA] A distância por viagem filtra arcos do comboio dentro de `[t0, t1]` com tolerância 1e-9;
-            # se duas viagens consecutivas do mesmo comboio começam exatamente no mesmo `t1 == t0_prox`, um arco
-            # instantâneo na fronteira (raro) poderia ser contado em ambas.
             dist_v = sum(float(e.detalhes.get("extensao_m", 0.0)) for e in arcos
                          if e.comboio_id == ini.comboio_id and t0 - 1e-9 <= e.t <= t1 + 1e-9)
+            ext_ida_m = float(ini.detalhes.get("extensao_rota_m") or 0.0)
+            ext_vol_m = float(vol_ev.detalhes.get("extensao_rota_m") or 0.0) if vol_ev is not None else 0.0
+            dist_rota_km = (ext_ida_m + ext_vol_m) / 1000.0 if ext_ida_m > 0 else (dist_v / 1000.0)
             t_car = sum(float(e.detalhes.get("tonelagem_movimentada_t", 0.0)) for e in fins_term
                         if e.detalhes.get("viagem_id") == vid and e.detalhes.get("operacao") == "carregamento")
             t_des = sum(float(e.detalhes.get("tonelagem_movimentada_t", 0.0)) for e in fins_term
                         if e.detalhes.get("viagem_id") == vid and e.detalhes.get("operacao") == "descarregamento")
+            segs_v = segs_por_vid.get(vid) or [s for s in fim_segs
+                                               if s.comboio_id == ini.comboio_id and t0 - 1e-9 <= s.t <= t1 + 1e-9]
+            decomp = _decompor_segmentos_viagem(segs_v, dist_v / 1000.0, dist_rota_km, t1 - t0)
             viagens[vid] = {
                 "comboio_id": ini.comboio_id,
                 "empresa": ini.empresa,
@@ -145,6 +238,7 @@ def calcular_kpis(log: "LogEventos", horizonte_s: Optional[float] = None,
                 "destino": ini.detalhes.get("destino"),
                 "produto": ini.detalhes.get("produto"),
                 "volta": bool(ini.detalhes.get("volta", False)),
+                "concluida": fim is not None,
                 "inicio_s": t0,
                 "fim_s": t1,
                 "tempo_ciclo_s": t1 - t0,
@@ -152,6 +246,7 @@ def calcular_kpis(log: "LogEventos", horizonte_s: Optional[float] = None,
                 "distancia_km": dist_v / 1000.0,
                 "tonelagem_carregada_t": t_car,
                 "tonelagem_descarregada_t": t_des,
+                **decomp,
             }
     else:
         # Cenários rodados diretamente via `executar_rota` / `rodar_cenario` (sem `executar_viagem`): 1 entrada por comboio.
@@ -163,6 +258,8 @@ def calcular_kpis(log: "LogEventos", horizonte_s: Optional[float] = None,
                         if e.comboio_id == cid and e.detalhes.get("operacao") == "carregamento")
             t_des = sum(float(e.detalhes.get("tonelagem_movimentada_t", 0.0)) for e in fins_term
                         if e.comboio_id == cid and e.detalhes.get("operacao") == "descarregamento")
+            segs_c = [s for s in fim_segs if s.comboio_id == cid]
+            decomp = _decompor_segmentos_viagem(segs_c, dist_c / 1000.0, dist_c / 1000.0, t1 - t0)
             viagens[cid] = {
                 "comboio_id": cid,
                 "empresa": ec[0].empresa,
@@ -170,6 +267,7 @@ def calcular_kpis(log: "LogEventos", horizonte_s: Optional[float] = None,
                 "destino": None,
                 "produto": None,
                 "volta": False,
+                "concluida": True,
                 "inicio_s": t0,
                 "fim_s": t1,
                 "tempo_ciclo_s": t1 - t0,
@@ -177,11 +275,13 @@ def calcular_kpis(log: "LogEventos", horizonte_s: Optional[float] = None,
                 "distancia_km": dist_c / 1000.0,
                 "tonelagem_carregada_t": t_car,
                 "tonelagem_descarregada_t": t_des,
+                **decomp,
             }
 
     # -------------------------------------------------------------------------------------- 3. Estruturas (eclusa/ponte/canal)
     estruturas: dict[str, dict] = {}
     espera_pe = _tempo_espera_pe_por_estrutura(todos_evs, t_aq=t_aq, t_fim=t_fim)
+    intervalos_est: list[tuple[str, float, float, float]] = []   # (eid, t_ini, t_fim_occ, ratio_camara)
 
     def _est(eid: str) -> dict:
         if eid not in estruturas:
@@ -189,12 +289,27 @@ def calcular_kpis(log: "LogEventos", horizonte_s: Optional[float] = None,
                 "nome": (nomes_estruturas or {}).get(eid, eid),
                 "tipo": (tipos_estruturas or {}).get(eid, ""),
                 "autorizacoes": 0,
+                "passagens": 0,
                 "espera_fila_total_s": 0.0,
                 "espera_fila_media_s": 0.0,
                 "espera_fila_max_s": 0.0,
+                "fila_total_h": 0.0,
+                "fila_media_min": 0.0,
+                "fila_max_h": 0.0,
                 "tempo_ocupado_s": 0.0,
+                "horas_ocupadas_h": 0.0,
                 "utilizacao": 0.0,
+                "tempo_camara_s": 0.0,
+                "horas_camara_h": 0.0,
+                "tempo_deslocamento_pe_s": 0.0,
+                "horas_deslocamento_pe_h": 0.0,
+                "pct_ocupacao_camara": 0.0,
+                "pct_ocupacao_deslocamento_pe": 0.0,
+                "utilizacao_so_camara": 0.0,
                 "tempo_espera_pe_s": espera_pe.get(eid, 0.0),
+                "espera_parceiro_sucesso_s": 0.0,
+                "espera_parceiro_expirada_s": 0.0,
+                "espera_parceiro_total_s": 0.0,
                 "desmembramentos": 0,
                 "eclusagens": 0,
                 "eclusagens_vazias": 0,
@@ -221,11 +336,29 @@ def calcular_kpis(log: "LogEventos", horizonte_s: Optional[float] = None,
         elif e.tipo in ("liberou_eclusa", "liberou_travessia"):
             if e.local in aut_aberta:
                 t_ini = aut_aberta.pop(e.local)
+                dur_full = max(0.0, e.t - t_ini)
+                cam_full = float(e.detalhes.get("tempo_camara_s", 0.0)) if e.tipo == "liberou_eclusa" else 0.0
+                ratio_cam = min(1.0, max(0.0, cam_full / dur_full)) if dur_full > 0 else 0.0
+                intervalos_est.append((e.local, t_ini, e.t, ratio_cam))
                 occ = _recorte(t_ini, e.t)
                 if occ > 0 or e.t >= t_aq:
-                    _est(e.local)["tempo_ocupado_s"] += occ
+                    d = _est(e.local)
+                    d["tempo_ocupado_s"] += occ
+                    if e.tipo == "liberou_eclusa":
+                        d["tempo_camara_s"] += occ * ratio_cam
+                        d["tempo_deslocamento_pe_s"] += occ * (1.0 - ratio_cam)
+                    else:
+                        d["tempo_deslocamento_pe_s"] += occ
         elif e.t < t_aq:
             continue
+        elif e.tipo == "fim_espera_parceiro":
+            d = _est(e.local)
+            esp_ef = float(e.detalhes.get("espera_efetiva_s", 0.0))
+            if e.detalhes.get("desfecho") == "pareado":
+                d["espera_parceiro_sucesso_s"] += esp_ef
+            else:
+                d["espera_parceiro_expirada_s"] += esp_ef
+            d["espera_parceiro_total_s"] = d["espera_parceiro_sucesso_s"] + d["espera_parceiro_expirada_s"]
         elif e.tipo in ("desmembra", "desmembra_coordenado"):
             _est(e.local)["desmembramentos"] += 1
         elif e.tipo == "inicio_eclusagem":
@@ -245,27 +378,63 @@ def calcular_kpis(log: "LogEventos", horizonte_s: Optional[float] = None,
 
     # Fecha ocupações em andamento no instante `t_fim` (A5 + C1).
     for eid, t_ini in aut_aberta.items():
+        dur_open = max(0.0, t_fim - t_ini)
+        cam_open = sum(float(ev.detalhes.get("duracao_s", 0.0)) for ev in todos_evs
+                       if t_ini <= ev.t <= t_fim and (
+                           (ev.tipo == "fim_eclusagem" and ev.local == eid)
+                           or (ev.tipo == "percurso_arco" and ev.detalhes.get("estrutura_id") == eid
+                               and ev.detalhes.get("fase") == "camara")
+                       ))
+        ratio_cam = min(1.0, max(0.0, cam_open / dur_open)) if dur_open > 0 else 0.0
+        intervalos_est.append((eid, t_ini, t_fim, ratio_cam))
         occ = _recorte(t_ini, t_fim)
         if occ > 0 or t_ini >= t_aq:
-            _est(eid)["tempo_ocupado_s"] += occ
+            d = _est(eid)
+            d["tempo_ocupado_s"] += occ
+            d["tempo_camara_s"] += occ * ratio_cam
+            d["tempo_deslocamento_pe_s"] += occ * (1.0 - ratio_cam)
 
     for eid, d in estruturas.items():
+        if not d["tipo"]:
+            d["tipo"] = "eclusa" if (d["eclusagens"] > 0 or d["tempo_camara_s"] > 0) else "travessia"
+        d["passagens"] = d["eclusagens"] + d["travessias"]
         if d["autorizacoes"] > 0:
             d["espera_fila_media_s"] = d["espera_fila_total_s"] / d["autorizacoes"]
+        d["fila_total_h"] = d["espera_fila_total_s"] / 3600.0
+        d["fila_media_min"] = d["espera_fila_media_s"] / 60.0
+        d["fila_max_h"] = d["espera_fila_max_s"] / 3600.0
+        d["horas_ocupadas_h"] = d["tempo_ocupado_s"] / 3600.0
+        d["horas_camara_h"] = d["tempo_camara_s"] / 3600.0
+        d["horas_deslocamento_pe_h"] = d["tempo_deslocamento_pe_s"] / 3600.0
         if janela_obs > 0:
             d["utilizacao"] = d["tempo_ocupado_s"] / janela_obs
+            d["utilizacao_so_camara"] = d["tempo_camara_s"] / janela_obs
+        if d["tempo_ocupado_s"] > 0:
+            d["pct_ocupacao_camara"] = d["tempo_camara_s"] / d["tempo_ocupado_s"]
+            d["pct_ocupacao_deslocamento_pe"] = d["tempo_deslocamento_pe_s"] / d["tempo_ocupado_s"]
 
     # -------------------------------------------------------------------------------------- 4. Coordenação
     pares = [e for e in evs if e.tipo == "pareamento"]
     pass_com = sum(int(e.detalhes.get("passagens_com_coordenacao", 0)) for e in pares)
     pass_sem = sum(int(e.detalhes.get("passagens_sem", 0)) for e in pares)
+    ecl_econ_pares = sum(int(e.detalhes.get("passagens_sem", 0)) - int(e.detalhes.get("passagens_com_coordenacao", 0))
+                         for e in pares if estruturas.get(e.local, {}).get("tipo") == "eclusa")
+    trav_econ_pares = (pass_sem - pass_com) - ecl_econ_pares
+    esp_parc_suc_s = sum(d["espera_parceiro_sucesso_s"] for d in estruturas.values())
+    esp_parc_exp_s = sum(d["espera_parceiro_expirada_s"] for d in estruturas.values())
     coordenacao = {
         "n_pareamentos": len(pares),
         "passagens_com_coordenacao": pass_com,
         "passagens_sem_coordenacao": pass_sem,
         "passagens_economizadas": pass_sem - pass_com,
+        "eclusagens_economizadas_pares": ecl_econ_pares,
+        "travessias_economizadas_pares": trav_econ_pares,
         "esperas_parceiro": sum(1 for e in evs if e.tipo == "espera_parceiro"),
         "parceiros_nao_vieram": sum(1 for e in evs if e.tipo == "parceiro_nao_veio"),
+        "espera_parceiro_sucesso_s": esp_parc_suc_s,
+        "espera_parceiro_expirada_s": esp_parc_exp_s,
+        "espera_parceiro_total_s": esp_parc_suc_s + esp_parc_exp_s,
+        "espera_parceiro_total_h": (esp_parc_suc_s + esp_parc_exp_s) / 3600.0,
         "total_eclusagens": sum(d["eclusagens"] for d in estruturas.values()),
         "total_eclusagens_vazias": sum(d["eclusagens_vazias"] for d in estruturas.values()),
         "total_travessias": sum(d["travessias"] for d in estruturas.values()),
@@ -326,6 +495,7 @@ def calcular_kpis(log: "LogEventos", horizonte_s: Optional[float] = None,
     # Chave `(terminal_id, berco)` permite rastrear múltiplos berços operando em paralelo sem se confundirem.
     berco_aberto: dict[tuple[str, str], float] = {}
     op_aberta: dict[tuple[str, str], float] = {}
+    intervalos_berco: list[tuple[str, str, float, float]] = []   # (eid, berco, t_ini, t_fim_occ)
 
     def _term(eid: str) -> dict:
         if eid not in terminais:
@@ -391,7 +561,9 @@ def calcular_kpis(log: "LogEventos", horizonte_s: Optional[float] = None,
             berco = e.detalhes.get("berco") or "berco_1"
             chave = (e.local, berco)
             if chave in berco_aberto:
-                occ = _recorte(berco_aberto.pop(chave), e.t)
+                t_ini_b = berco_aberto.pop(chave)
+                intervalos_berco.append((e.local, berco, t_ini_b, e.t))
+                occ = _recorte(t_ini_b, e.t)
                 if occ > 0 or e.t >= t_aq:
                     _term(e.local)["tempo_berco_ocupado_s"] += occ
                     bercos_vistos.setdefault(e.local, set()).add(berco)
@@ -402,6 +574,7 @@ def calcular_kpis(log: "LogEventos", horizonte_s: Optional[float] = None,
         if occ > 0 or t_ini >= t_aq:
             _term(eid)["tempo_operacao_total_s"] += occ
     for (eid, berco), t_ini in berco_aberto.items():
+        intervalos_berco.append((eid, berco, t_ini, t_fim))
         occ = _recorte(t_ini, t_fim)
         if occ > 0 or t_ini >= t_aq:
             _term(eid)["tempo_berco_ocupado_s"] += occ
@@ -460,6 +633,124 @@ def calcular_kpis(log: "LogEventos", horizonte_s: Optional[float] = None,
             reg["entregue_t"] = float(reg["tonelagem_descarregada_t"])
         empresas[emp] = reg
 
+    # -------------------------------------------------------------------------------------- 8. Velocidade comercial global, obras de arte (C14) e utilização mensal (C13)
+    viags_conc = [v for v in viagens.values() if v.get("concluida", True) and v["tempo_ciclo_s"] > 0]
+    if viags_conc:
+        geral["vel_comercial_transito_media_kmh"] = sum(v["vel_comercial_transito_kmh"] for v in viags_conc) / len(viags_conc)
+        geral["vel_comercial_ciclo_livre_media_kmh"] = sum(v["vel_comercial_ciclo_livre_kmh"] for v in viags_conc) / len(viags_conc)
+        geral["vel_comercial_efetiva_media_kmh"] = sum(v["vel_comercial_efetiva_kmh"] for v in viags_conc) / len(viags_conc)
+        d_sum = sum(v["distancia_rota_km"] for v in viags_conc)
+        t_tr_sum = sum(v["navegacao_livre_h"] + v["transposicao_eclusa_h"] + v["transposicao_ponte_canal_h"] for v in viags_conc)
+        t_cl_sum = t_tr_sum + sum(v["operacao_terminal_h"] for v in viags_conc)
+        geral["vel_comercial_transito_global_kmh"] = (d_sum / t_tr_sum) if t_tr_sum > 0 else 0.0
+        geral["vel_comercial_ciclo_livre_global_kmh"] = (d_sum / t_cl_sum) if t_cl_sum > 0 else 0.0
+    else:
+        geral["vel_comercial_transito_media_kmh"] = 0.0
+        geral["vel_comercial_ciclo_livre_media_kmh"] = 0.0
+        geral["vel_comercial_efetiva_media_kmh"] = 0.0
+        geral["vel_comercial_transito_global_kmh"] = 0.0
+        geral["vel_comercial_ciclo_livre_global_kmh"] = 0.0
+
+    n_ref_v = max(1, len(viags_conc))
+    oa_cam_s = sum(v["camara_eclusa_s"] for v in viags_conc)
+    oa_apr_s = sum(v["aproximacao_desmembramento_eclusa_s"] for v in viags_conc)
+    oa_pon_s = sum(v["ponte_s"] for v in viags_conc)
+    oa_can_s = sum(v["canal_s"] for v in viags_conc)
+    oa_tot_s = oa_cam_s + oa_apr_s + oa_pon_s + oa_can_s
+    ciclo_livre_tot_s = sum(
+        v["navegacao_livre_s"] + v["transposicao_eclusa_s"] + v["transposicao_ponte_canal_s"] + v["operacao_terminal_s"]
+        for v in viags_conc
+    )
+    obras_arte: dict[str, dict] = {}
+    for cat, val_s in (
+        ("camara_eclusa", oa_cam_s),
+        ("aproximacao_desmembramento_eclusa", oa_apr_s),
+        ("ponte", oa_pon_s),
+        ("canal", oa_can_s),
+        ("total_obras_arte", oa_tot_s),
+    ):
+        obras_arte[cat] = {
+            "tempo_total_s": val_s,
+            "tempo_total_h": val_s / 3600.0,
+            "tempo_medio_por_viagem_h": (val_s / 3600.0) / n_ref_v if viags_conc else 0.0,
+            "pct_obras_arte": (val_s / oa_tot_s) if oa_tot_s > 0 else 0.0,
+            "pct_ciclo_estrutural_livre": (val_s / ciclo_livre_tot_s) if ciclo_livre_tot_s > 0 else 0.0,
+        }
+
+    # Utilização mensal por mês civil (ex.: fev–dez) para eclusas e cada berço de terminal (C13).
+    m0 = mes_inicial if mes_inicial is not None else (int(demanda["mes_inicial"]) if demanda else None)
+    m1 = mes_final if mes_final is not None else (int(demanda["mes_final"]) if demanda else m0)
+    mensal_eclusas: list[dict] = []
+    mensal_terminais: list[dict] = []
+    if m0 is not None and m1 is not None and m1 >= m0:
+        eclusas_ids = sorted(eid for eid, d in estruturas.items() if d["tipo"] == "eclusa")
+        mapa_bercos: dict[str, list[str]] = {}
+        for eid in sorted(terminais):
+            if bercos_terminais and eid in bercos_terminais:
+                mapa_bercos[eid] = sorted(bercos_terminais[eid])
+            else:
+                mapa_bercos[eid] = sorted(bercos_vistos.get(eid) or {"berco_1"})
+
+        for m in range(m0, m1 + 1):
+            a_m = segundos_inicio_mes(m, m0, bissexto)
+            b_m = a_m + dias_do_mes(m, bissexto) * 86400.0
+            w0 = max(a_m, t_aq)
+            w1 = min(b_m, float(until_s)) if until_s is not None else b_m
+            jan_m = max(0.0, w1 - w0)
+            h_mes = jan_m / 3600.0
+            m_nome = _MESES_CURTOS.get(m, f"M{m:02d}")
+
+            for eid in eclusas_ids:
+                occ_m = 0.0
+                cam_m = 0.0
+                for est_id, ti, tf, r_cam in intervalos_est:
+                    if est_id == eid:
+                        ov = max(0.0, min(tf, w1) - max(ti, w0))
+                        occ_m += ov
+                        cam_m += ov * r_cam
+                ecls_m = sum(1 for ev in evs if ev.tipo == "inicio_eclusagem" and ev.local == eid and w0 <= ev.t < w1)
+                desm_m = sum(1 for ev in evs if ev.tipo in ("desmembra", "desmembra_coordenado")
+                             and ev.local == eid and w0 <= ev.t < w1)
+                fila_m = sum(float(ev.detalhes.get("espera_fila_s", 0.0)) for ev in evs
+                             if ev.tipo == "autorizado" and ev.local == eid and w0 <= ev.t < w1)
+                mensal_eclusas.append({
+                    "estrutura_id": eid,
+                    "nome": estruturas[eid]["nome"],
+                    "mes": m,
+                    "mes_nome": m_nome,
+                    "horas_disponiveis_h": h_mes,
+                    "horas_ocupadas_h": occ_m / 3600.0,
+                    "utilizacao": (occ_m / jan_m) if jan_m > 0 else 0.0,
+                    "horas_camara_h": cam_m / 3600.0,
+                    "utilizacao_so_camara": (cam_m / jan_m) if jan_m > 0 else 0.0,
+                    "passagens": ecls_m,
+                    "desmembramentos": desm_m,
+                    "fila_total_h": fila_m / 3600.0,
+                })
+
+            for eid, lista_b in mapa_bercos.items():
+                fila_t_m = sum(float(ev.detalhes.get("espera_fila_s", 0.0)) for ev in evs
+                               if ev.tipo == "autorizado_terminal" and ev.local == eid and w0 <= ev.t < w1)
+                for b_id in lista_b:
+                    occ_b = sum(max(0.0, min(tf, w1) - max(ti, w0))
+                                for tid, b_ev, ti, tf in intervalos_berco if tid == eid and b_ev == b_id)
+                    ops_b = [ev for ev in evs if ev.tipo == "fim_operacao_terminal" and ev.local == eid
+                             and (ev.detalhes.get("berco") or "berco_1") == b_id and w0 <= ev.t < w1]
+                    ton_b = sum(float(ev.detalhes.get("tonelagem_movimentada_t", 0.0)) for ev in ops_b)
+                    mensal_terminais.append({
+                        "estrutura_id": eid,
+                        "nome": terminais[eid]["nome"],
+                        "berco": b_id,
+                        "mes": m,
+                        "mes_nome": m_nome,
+                        "horas_disponiveis_h": h_mes,
+                        "horas_ocupadas_h": occ_b / 3600.0,
+                        "utilizacao_berco": (occ_b / jan_m) if jan_m > 0 else 0.0,
+                        "operacoes": len(ops_b),
+                        "tonelagem_movimentada_t": ton_b,
+                        "fila_terminal_total_h": fila_t_m / 3600.0,
+                    })
+
     saida = {
         "geral": geral,
         "viagens": viagens,
@@ -470,6 +761,11 @@ def calcular_kpis(log: "LogEventos", horizonte_s: Optional[float] = None,
         "comboios": comboios,
         "empresas": empresas,
         "auditoria_velocidade": auditoria_velocidade,
+        "obras_arte": obras_arte,
+        "utilizacao_mensal": {
+            "eclusas": mensal_eclusas,
+            "terminais": mensal_terminais,
+        },
     }
     if demanda is not None:
         saida["demanda"] = demanda
@@ -507,7 +803,7 @@ def comparar_ab(ctx_sem: "Contexto", ctx_com: "Contexto") -> dict:
     }
 
 
-def kpis_para_dataframes(kpis: dict, incluir_frota: bool = False) -> dict:
+def kpis_para_dataframes(kpis: dict, incluir_frota: bool = False, incluir_padronizados: bool = False) -> dict:
     """Converte cada seção de `calcular_kpis()` em um `pandas.DataFrame` tabular pronto para análise/exportação."""
     import pandas as pd
 
@@ -535,23 +831,32 @@ def kpis_para_dataframes(kpis: dict, incluir_frota: bool = False) -> dict:
         dfs["demanda_empresa"] = pd.DataFrame([{"empresa": emp, **d} for emp, d in sorted(dem.get("por_empresa", {}).items())])
         if incluir_frota:
             dfs["demanda_produto"] = pd.DataFrame([{"produto": p, **d} for p, d in sorted(dem.get("por_produto", {}).items())])
+    if incluir_padronizados or kpis.get("demanda"):
+        if kpis.get("obras_arte"):
+            dfs["obras_arte"] = pd.DataFrame([{"categoria": c, **d} for c, d in kpis["obras_arte"].items()])
+        um = kpis.get("utilizacao_mensal") or {}
+        if um.get("eclusas") is not None and (incluir_padronizados or um.get("eclusas")):
+            dfs["utilizacao_mensal_eclusas"] = pd.DataFrame(um.get("eclusas", []))
+        if um.get("terminais") is not None and (incluir_padronizados or um.get("terminais")):
+            dfs["utilizacao_mensal_terminais"] = pd.DataFrame(um.get("terminais", []))
     return dfs
 
 
-def exportar_kpis_xlsx(kpis: dict, caminho: str) -> None:
+def exportar_kpis_xlsx(kpis: dict, caminho: str, incluir_frota: bool = False, incluir_padronizados: bool = False) -> None:
     """Exporta todas as tabelas de KPIs para um único arquivo Excel `.xlsx` (uma aba por seção)."""
     import pandas as pd
 
-    dfs = kpis_para_dataframes(kpis)
+    dfs = kpis_para_dataframes(kpis, incluir_frota=incluir_frota, incluir_padronizados=incluir_padronizados)
     Path(caminho).parent.mkdir(parents=True, exist_ok=True)
     with pd.ExcelWriter(caminho, engine="openpyxl") as writer:
         for nome, df in dfs.items():
             df.to_excel(writer, sheet_name=nome[:31], index=False)
 
 
-def exportar_kpis_csv(kpis: dict, pasta: str, prefixo: str = "kpi_") -> list[str]:
+def exportar_kpis_csv(kpis: dict, pasta: str, prefixo: str = "kpi_",
+                      incluir_frota: bool = False, incluir_padronizados: bool = False) -> list[str]:
     """Exporta cada seção de KPIs como um arquivo CSV separado (UTF-8 com BOM para abrir direto no Excel)."""
-    dfs = kpis_para_dataframes(kpis)
+    dfs = kpis_para_dataframes(kpis, incluir_frota=incluir_frota, incluir_padronizados=incluir_padronizados)
     destino = Path(pasta)
     destino.mkdir(parents=True, exist_ok=True)
     arquivos = []
@@ -560,3 +865,16 @@ def exportar_kpis_csv(kpis: dict, pasta: str, prefixo: str = "kpi_") -> list[str
         df.to_csv(arq, index=False, encoding="utf-8-sig")
         arquivos.append(str(arq))
     return arquivos
+
+
+def exportar_pacote_padronizado(kpis: dict, pasta: str, prefixo: str = "") -> dict[str, object]:
+    """Exporta o pacote completo padronizado da Etapa 1 (C13, C14, C5-P1): Excel multi-aba + CSVs individuais."""
+    destino = Path(pasta)
+    destino.mkdir(parents=True, exist_ok=True)
+    nome_xlsx = f"{prefixo}kpis_padronizados.xlsx" if prefixo else "kpis_padronizados.xlsx"
+    arq_xlsx = str(destino / nome_xlsx)
+    exportar_kpis_xlsx(kpis, arq_xlsx, incluir_frota=True, incluir_padronizados=True)
+    pref_csv = f"{prefixo}kpi_" if prefixo else "kpi_"
+    arqs_csv = exportar_kpis_csv(kpis, str(destino / "csv"), prefixo=pref_csv,
+                                 incluir_frota=True, incluir_padronizados=True)
+    return {"xlsx": arq_xlsx, "csvs": arqs_csv}

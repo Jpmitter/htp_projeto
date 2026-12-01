@@ -67,7 +67,9 @@ class Roteador:
                 return None
             arco = g.arcos[d["nome"]]
             lim = g.limites(arco.nome, g.sentido_corrente(arco.nome, u))
-            t = arco.extensao_m / velocidade_efetiva(comboio, lim, p, carregado).ms
+            t = arco.extensao_m / velocidade_efetiva(
+                comboio, lim, p, carregado, tipo_topologico=arco.tipo_topologico
+            ).ms
             return t + (p.custo_desmembramento_s if not lim.admite(dim) else 0.0)
         return peso
 

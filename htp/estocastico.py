@@ -208,8 +208,16 @@ def extrair_metricas_replicacao(kpis: dict) -> dict[str, float]:
         "passagens_com_coordenacao": float(coord["passagens_com_coordenacao"]),
         "passagens_sem_coordenacao": float(coord["passagens_sem_coordenacao"]),
         "passagens_economizadas": float(coord["passagens_economizadas"]),
+        "eclusagens_economizadas_pares": float(coord.get("eclusagens_economizadas_pares", 0)),
+        "travessias_economizadas_pares": float(coord.get("travessias_economizadas_pares", 0)),
         "esperas_parceiro": float(coord["esperas_parceiro"]),
         "parceiros_nao_vieram": float(coord["parceiros_nao_vieram"]),
+        "espera_parceiro_sucesso_h": float(coord.get("espera_parceiro_sucesso_s", 0.0)) / 3600.0,
+        "espera_parceiro_expirada_h": float(coord.get("espera_parceiro_expirada_s", 0.0)) / 3600.0,
+        "espera_parceiro_total_h": float(coord.get("espera_parceiro_total_s", 0.0)) / 3600.0,
+        "vel_comercial_transito_media_kmh": float(g.get("vel_comercial_transito_media_kmh", 0.0)),
+        "vel_comercial_ciclo_livre_media_kmh": float(g.get("vel_comercial_ciclo_livre_media_kmh", 0.0)),
+        "vel_comercial_efetiva_media_kmh": float(g.get("vel_comercial_efetiva_media_kmh", 0.0)),
         "fila_eclusas_h": float(fila_ecl),
         "fila_travessias_h": float(fila_trav),
         "fila_estruturas_h": float(fila_est),
@@ -247,12 +255,19 @@ def _tabela_estruturas_rep(kpis: dict) -> dict[str, dict]:
             "nome": d.get("nome", eid),
             "tipo": d.get("tipo", ""),
             "autorizacoes": float(d["autorizacoes"]),
+            "passagens": float(d.get("passagens", d["eclusagens"] + d["travessias"])),
             "utilizacao": float(d["utilizacao"]),
+            "utilizacao_so_camara": float(d.get("utilizacao_so_camara", 0.0)),
+            "pct_ocupacao_camara": float(d.get("pct_ocupacao_camara", 0.0)),
+            "pct_ocupacao_deslocamento_pe": float(d.get("pct_ocupacao_deslocamento_pe", 0.0)),
             "tempo_ocupado_h": float(d["tempo_ocupado_s"]) / 3600.0,
+            "horas_camara_h": float(d.get("tempo_camara_s", 0.0)) / 3600.0,
+            "horas_deslocamento_pe_h": float(d.get("tempo_deslocamento_pe_s", 0.0)) / 3600.0,
             "espera_fila_total_h": float(d["espera_fila_total_s"]) / 3600.0,
             "espera_fila_media_min": float(d["espera_fila_media_s"]) / 60.0,
             "espera_fila_max_h": float(d["espera_fila_max_s"]) / 3600.0,
             "tempo_espera_pe_h": float(d["tempo_espera_pe_s"]) / 3600.0,
+            "espera_parceiro_total_h": float(d.get("espera_parceiro_total_s", 0.0)) / 3600.0,
             "desmembramentos": float(d["desmembramentos"]),
             "eclusagens": float(d["eclusagens"]),
             "eclusagens_vazias": float(d["eclusagens_vazias"]),
@@ -318,6 +333,56 @@ def _tabela_demanda_rep(kpis: dict, chave: str) -> dict:
     return {k: {mk: float(mv) for mk, mv in d.items()} for k, d in dem.get(chave, {}).items()}
 
 
+def _tabela_obras_arte_rep(kpis: dict) -> dict[str, dict]:
+    return {
+        cat: {mk: float(mv) for mk, mv in d.items()}
+        for cat, d in (kpis.get("obras_arte") or {}).items()
+    }
+
+
+def _tabela_mensal_eclusas_rep(kpis: dict) -> dict[str, dict]:
+    um = kpis.get("utilizacao_mensal") or {}
+    saida: dict[str, dict] = {}
+    for r in um.get("eclusas", []):
+        ch = f"{r['estrutura_id']}_M{int(r['mes']):02d}"
+        saida[ch] = {
+            "estrutura_id": r["estrutura_id"],
+            "nome": r["nome"],
+            "mes_nome": r["mes_nome"],
+            "mes": float(r["mes"]),
+            "horas_disponiveis_h": float(r["horas_disponiveis_h"]),
+            "horas_ocupadas_h": float(r["horas_ocupadas_h"]),
+            "utilizacao": float(r["utilizacao"]),
+            "horas_camara_h": float(r["horas_camara_h"]),
+            "utilizacao_so_camara": float(r["utilizacao_so_camara"]),
+            "passagens": float(r["passagens"]),
+            "desmembramentos": float(r["desmembramentos"]),
+            "fila_total_h": float(r["fila_total_h"]),
+        }
+    return saida
+
+
+def _tabela_mensal_terminais_rep(kpis: dict) -> dict[str, dict]:
+    um = kpis.get("utilizacao_mensal") or {}
+    saida: dict[str, dict] = {}
+    for r in um.get("terminais", []):
+        ch = f"{r['estrutura_id']}_{r['berco']}_M{int(r['mes']):02d}"
+        saida[ch] = {
+            "estrutura_id": r["estrutura_id"],
+            "nome": r["nome"],
+            "berco": r["berco"],
+            "mes_nome": r["mes_nome"],
+            "mes": float(r["mes"]),
+            "horas_disponiveis_h": float(r["horas_disponiveis_h"]),
+            "horas_ocupadas_h": float(r["horas_ocupadas_h"]),
+            "utilizacao_berco": float(r["utilizacao_berco"]),
+            "operacoes": float(r["operacoes"]),
+            "tonelagem_movimentada_t": float(r["tonelagem_movimentada_t"]),
+            "fila_terminal_total_h": float(r["fila_terminal_total_h"]),
+        }
+    return saida
+
+
 def _agregar_entidades_mc(mapas_por_rep: list[dict], nome_chave: str,
                           campos_texto: tuple[str, ...] = ()) -> list[dict]:
     """Agrega `{entidade -> {metrica: valor}}` em N replicações para média, dp, IC 95%, mín e máx."""
@@ -378,6 +443,7 @@ def _metadados_rodada(entrada: "Entrada", n_replicacoes: int, s0: int, sementes:
         "until_dias": (until_s / 86400.0) if until_s else None,
         "bissexto": bissexto,
         "n_comboios_frota": len(entrada.comboios),
+        "granularidade_demanda": "mensal" if getattr(entrada, "demanda", None) else "viagens_explicitas",
         "distribuicoes_ativas": "; ".join(f"{k}={v}" for k, v in dists.items()) if estocastico else "modo_deterministico",
     }
 
@@ -408,6 +474,7 @@ def rodar_replicacoes(
     sementes: list[int] = []
     replicacoes: list[dict[str, float]] = []
     rep_est, rep_term, rep_zc, rep_emp, rep_comb, rep_dmes, rep_dprod = [], [], [], [], [], [], []
+    rep_oa, rep_mecl, rep_mterm = [], [], []
     aq_mets, aq_est, aq_term = [], [], []
     tem_aq_extra = aquecimento_extra_s is not None and aquecimento_extra_s > 0
 
@@ -432,6 +499,9 @@ def rodar_replicacoes(
         rep_comb.append(_tabela_comboios_rep(k))
         rep_dmes.append(_tabela_demanda_rep(k, "por_mes"))
         rep_dprod.append(_tabela_demanda_rep(k, "por_produto"))
+        rep_oa.append(_tabela_obras_arte_rep(k))
+        rep_mecl.append(_tabela_mensal_eclusas_rep(k))
+        rep_mterm.append(_tabela_mensal_terminais_rep(k))
 
         if tem_aq_extra:
             k_aq = ctx.kpis(aquecimento_s=aquecimento_extra_s)
@@ -454,6 +524,9 @@ def rodar_replicacoes(
         "comboios": _agregar_entidades_mc(rep_comb, "comboio_id", ("empresa",)),
         "demanda_mes": _agregar_entidades_mc(rep_dmes, "mes"),
         "demanda_produto": _agregar_entidades_mc(rep_dprod, "produto"),
+        "obras_arte": _agregar_entidades_mc(rep_oa, "categoria"),
+        "mensal_eclusas": _agregar_entidades_mc(rep_mecl, "chave", ("estrutura_id", "nome", "mes_nome")),
+        "mensal_terminais": _agregar_entidades_mc(rep_mterm, "chave", ("estrutura_id", "nome", "berco", "mes_nome")),
     }
     saida = {
         "n_replicacoes": n_replicacoes,
@@ -570,6 +643,9 @@ def _add_secoes_mc(dfs: dict, cen: dict, sufixo: str = "") -> None:
         ("comboios", f"comboios{sufixo}"),
         ("demanda_mes", f"demanda_mes{sufixo}"),
         ("demanda_produto", "demanda_produto" if sufixo == "_sem" else None),
+        ("obras_arte", f"obras_arte{sufixo}"),
+        ("mensal_eclusas", f"mensal_eclusas{sufixo}"),
+        ("mensal_terminais", f"mensal_terminais{sufixo}"),
     )
     for k_sec, aba in pares:
         if aba and sec.get(k_sec):

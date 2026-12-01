@@ -77,6 +77,8 @@ class Par:
     t_pareamento: float
     seguidor_pronto: simpy.Event
     concluido: simpy.Event
+    t_inicio_execucao: float = 0.0
+    tempo_camara_s: float = 0.0
 
 
 @dataclass

@@ -122,12 +122,16 @@ class Contexto:
         """Calcula os KPIs completos da rodada usando o horizonte real (`env.now`) e o nº real de berços."""
         from .kpis import calcular_kpis
         nb = {eid: term.geo.n_bercos for eid, term in self.terminais.items()}
+        bercos_term = {eid: list(term.geo.bercos) for eid, term in self.terminais.items()}
         dem = self.despachante.resumo() if self.despachante is not None else None
+        bissexto = bool(getattr(self.despachante, "bissexto", False))
         aq = self.params.aquecimento_s if aquecimento_s is None else float(aquecimento_s)
         nomes = {eid: e.nome or eid for eid, e in self.grafo.estruturas.items()}
         tipos = {eid: e.tipo.value for eid, e in self.grafo.estruturas.items()}
         return calcular_kpis(self.log, horizonte_s=self.env.now, n_bercos=nb, demanda=dem,
-                             aquecimento_s=aq, nomes_estruturas=nomes, tipos_estruturas=tipos)
+                             aquecimento_s=aq, nomes_estruturas=nomes, tipos_estruturas=tipos,
+                             bissexto=bissexto, bercos_terminais=bercos_term,
+                             until_s=getattr(self, "until_s", None))
 
     def eclusa(self, estrutura_id: str) -> Eclusa:
         """Retorna (ou cria na primeira visita) a instância `Eclusa` (já iniciando seu `_gestor`)."""
@@ -189,7 +193,9 @@ def tempo_de_percurso_s(ctx: Contexto, comboio: Comboio, nos: list[str], carrega
     for u, v in zip(nos, nos[1:]):
         arco = ctx.grafo.arco_entre(u, v)
         lim = ctx.grafo.limites(arco.nome, ctx.grafo.sentido_corrente(arco.nome, u))
-        total += arco.extensao_m / velocidade_efetiva(comboio, lim, ctx.params, carregado).ms
+        total += arco.extensao_m / velocidade_efetiva(
+            comboio, lim, ctx.params, carregado, tipo_topologico=arco.tipo_topologico
+        ).ms
     return total
 
 
@@ -221,8 +227,8 @@ def percorrer_arcos(env: simpy.Environment, comboio: Comboio, nos: list[str], ct
     for idx, (u, v) in enumerate(pares):
         arco = ctx.grafo.arco_entre(u, v)
         lim = ctx.grafo.limites(arco.nome, ctx.grafo.sentido_corrente(arco.nome, u))
-        teto = ctx.params.vel_ponte_nos if arco.tipo_topologico == "Transposicao Ponte" else None
-        vel = velocidade_efetiva(comboio, lim, ctx.params, carregado, teto_nos=teto, vel_comboio_nos=vel_sort)
+        vel = velocidade_efetiva(comboio, lim, ctx.params, carregado, vel_comboio_nos=vel_sort,
+                                 tipo_topologico=arco.tipo_topologico)
         if fator_vel < 1.0:                                   # reduz antes de zona crítica, nunca abaixo de vel_min_nos
             reduzida = max(vel.nos * fator_vel, min(ctx.params.vel_min_nos, vel.nos))
             vel = Velocidade(reduzida, "zona_critica" if reduzida < vel.nos else vel.limitada_por, vel.assumida)
@@ -248,10 +254,30 @@ def percorrer_arcos(env: simpy.Environment, comboio: Comboio, nos: list[str], ct
         ao_marco()
 
 
+def _registrar_fim_segmento(ctx: Contexto, env: simpy.Environment, comboio: Comboio, local: str,
+                            tipo_segmento: str, duracao_s: float, *, navegacao_livre_s: float = 0.0,
+                            espera_zona_s: float = 0.0, fila_s: float = 0.0, espera_parceiro_s: float = 0.0,
+                            transposicao_s: float = 0.0, operacao_terminal_s: float = 0.0,
+                            camara_s: float = 0.0, desmembrou: bool = False,
+                            operacao_terminal: Optional[str] = None) -> None:
+    """Registra o fechamento de um segmento da rota com decomposição exata de tempos por viagem."""
+    ctx.log.registrar(
+        env.now, comboio, "fim_segmento", local,
+        viagem_id=comboio.viagem_id, tipo_segmento=tipo_segmento, duracao_s=duracao_s,
+        navegacao_livre_s=navegacao_livre_s, espera_zona_s=espera_zona_s, fila_s=fila_s,
+        espera_parceiro_s=espera_parceiro_s, transposicao_s=transposicao_s,
+        operacao_terminal_s=operacao_terminal_s, camara_s=camara_s, desmembrou=desmembrou,
+        operacao_terminal=operacao_terminal,
+    )
+
+
 def navegar(env: simpy.Environment, comboio: Comboio, seg: Segmento, ctx: Contexto, carregado: Optional[bool] = None,
             fator_vel: float = 1.0):
     """Segmento de navegação aberta (`fator_vel < 1.0` quando está reduzindo velocidade antes de uma zona crítica)."""
+    t0 = env.now
     yield from percorrer_arcos(env, comboio, list(seg.nos), ctx, carregado, fator_vel=fator_vel, sortear_vel=True)
+    dur = env.now - t0
+    _registrar_fim_segmento(ctx, env, comboio, seg.arcos[0], "navegacao", dur, navegacao_livre_s=dur)
 
 
 # ------------------------------------------------------------------------------------------ zonas críticas (etapa 7)
@@ -332,6 +358,8 @@ def navegar_zona(env: simpy.Environment, comboio: Comboio, seg: Segmento, ctx: C
     3. Atualiza a janela com o instante real de entrada, percorre os arcos da zona e, ao sair, atualiza
        `t_out` com o instante real de saída (`env.now`) para liberar quem espera atrás.
     """
+    t_seg0 = env.now
+    esp_zona_s = 0.0
     reg = ctx.zona(seg.zona_critica_id)
     margem = ctx.params.zona_margem_s
     antiga = next((w for w in reg.janelas if w.comboio_id == comboio.id), None)
@@ -344,6 +372,7 @@ def navegar_zona(env: simpy.Environment, comboio: Comboio, seg: Segmento, ctx: C
         if j.t_in <= env.now + 1e-9:
             break
         espera = j.t_in - env.now
+        esp_zona_s += espera
         ctx.log.registrar(env.now, comboio, "espera_zona", seg.zona_critica_id, duracao_s=espera)
         reg.registrar(j)
         yield env.timeout(espera)
@@ -353,6 +382,9 @@ def navegar_zona(env: simpy.Environment, comboio: Comboio, seg: Segmento, ctx: C
     yield from percorrer_arcos(env, comboio, list(seg.nos), ctx, carregado, sortear_vel=True)
     reg.registrar(Janela(j.comboio_id, j.t_in, env.now, j.km_dir, j.prioridade, j.duplo))
     ctx.log.registrar(env.now, comboio, "saida_zona", seg.zona_critica_id)
+    dur_z = env.now - t_seg0
+    _registrar_fim_segmento(ctx, env, comboio, seg.zona_critica_id, "navegacao", dur_z,
+                            navegacao_livre_s=max(0.0, dur_z - esp_zona_s), espera_zona_s=esp_zona_s)
 
 
 # ------------------------------------------------------------------------------------------ amarração genérica
@@ -444,12 +476,12 @@ def pareamento_previo(env: simpy.Environment, comboio: Comboio, seg: Segmento, c
         yield from percorrer_arcos(env, comboio, geo.caminho(entrada, no_s), ctx, carregado, fase="ate_espera",
                                    estrutura_id=seg.estrutura_id)
         par.seguidor_pronto.succeed()
-        return "seguidor", par, no_s
+        return "seguidor", par, no_s, 0.0
     # Caso 2: ninguém esperando ainda -> consulta previsão de chegada dentro da janela W.
     eta = coord.eta_do_parceiro(ctx, seg.estrutura_id, part, janela)
     if eta is None:
         coord.comprometer(comboio.id, seg.estrutura_id)
-        return "solo", None, None
+        return "solo", None, None, 0.0
     # Caso 3/4: existe parceiro previsto dentro de W -> posta intenção, vai ao ponto de espera e aguarda.
     it = coord.postar(env, seg.estrutura_id, part)
     no_s = est.reservar_espera(lado)
@@ -458,14 +490,23 @@ def pareamento_previo(env: simpy.Environment, comboio: Comboio, seg: Segmento, c
                       janela_s=janela)
     yield from percorrer_arcos(env, comboio, geo.caminho(entrada, no_s), ctx, carregado, fase="ate_espera",
                                estrutura_id=seg.estrutura_id)
+    t_cheg_pe = env.now
     # Espera OU o parceiro chegar (`it.evento`) OU acabar o tempo restante da janela W (`env.timeout`).
     yield it.evento | env.timeout(max(0.0, it.t_postada + janela - env.now))
+    espera_pe_s = max(0.0, env.now - t_cheg_pe)
     if it.evento.triggered:
-        return "lider", it.evento.value, no_s
+        ctx.log.registrar(env.now, comboio, "fim_espera_parceiro", seg.estrutura_id, desfecho="pareado",
+                          espera_efetiva_s=espera_pe_s, espera_desde_intencao_s=env.now - it.t_postada,
+                          viagem_id=comboio.viagem_id)
+        return "lider", it.evento.value, no_s, espera_pe_s
     coord.retirar(seg.estrutura_id, it)
     coord.comprometer(comboio.id, seg.estrutura_id)
-    ctx.log.registrar(env.now, comboio, "parceiro_nao_veio", seg.estrutura_id, espera_s=env.now - it.t_postada)
-    return "solo", None, no_s
+    ctx.log.registrar(env.now, comboio, "parceiro_nao_veio", seg.estrutura_id, espera_s=env.now - it.t_postada,
+                      espera_efetiva_s=espera_pe_s)
+    ctx.log.registrar(env.now, comboio, "fim_espera_parceiro", seg.estrutura_id, desfecho="expirado",
+                      espera_efetiva_s=espera_pe_s, espera_desde_intencao_s=env.now - it.t_postada,
+                      viagem_id=comboio.viagem_id)
+    return "solo", None, no_s, espera_pe_s
 
 
 def _passagem_par(env, ctx, est, tipo, executor: Comboio, seg_ref: Segmento, de: str, para: str, pos: str, destino: str,
@@ -474,6 +515,7 @@ def _passagem_par(env, ctx, est, tipo, executor: Comboio, seg_ref: Segmento, de:
     geo = est.geo
     if tipo == "eclusa":
         yield from percorrer_arcos(env, executor, geo.caminho(pos, geo.cam[de]), ctx, car, fase="aproximacao", **extra)
+        t_cam0 = env.now
         if repos[0] is not None:
             yield repos[0]
             repos[0] = None
@@ -490,13 +532,16 @@ def _passagem_par(env, ctx, est, tipo, executor: Comboio, seg_ref: Segmento, de:
         ctx.log.registrar(env.now, executor, "fim_eclusagem", seg_ref.estrutura_id, rotulo=f"{executor.id}/p{extra['passagem']}",
                           duracao_s=dur_ciclo, nivel=para, retorno_vazio=carga_de is None)
         yield from percorrer_arcos(env, executor, geo.caminho(geo.cam[de], geo.cam[para]), ctx, car, fase="camara", **extra)
+        t_cam_s = env.now - t_cam0
         yield from percorrer_arcos(env, executor, geo.caminho(geo.cam[para], destino), ctx, car, fase="ate_espera", **extra)
+        return t_cam_s
     else:
         ctx.log.registrar(env.now, executor, "inicio_travessia", seg_ref.estrutura_id, passagem=extra["passagem"], de=de,
                           para=para, retorno_vazio=carga_de is None, carga_de=carga_de,
                           id_regra_npcf=seg_ref.limites.id_regra)
         yield from percorrer_arcos(env, executor, geo.caminho(pos, destino), ctx, car, fase="travessia", **extra)
         ctx.log.registrar(env.now, executor, "fim_travessia", seg_ref.estrutura_id, passagem=extra["passagem"])
+        return 0.0
 
 
 def executar_par(env: simpy.Environment, par: Par, ctx: Contexto, tipo: str, pedido: Pedido):
@@ -531,6 +576,8 @@ def executar_par(env: simpy.Environment, par: Par, ctx: Contexto, tipo: str, ped
     origem = {p1.comboio.id: p1.no_origem, p2.comboio.id: p2.no_origem}
     dest = {p1.comboio.id: est.reservar_espera(s2), p2.comboio.id: est.reservar_espera(s1)}
     pos = {p1.comboio.id: p1.no_origem, p2.comboio.id: p2.no_origem}
+    par.t_inicio_execucao = env.now
+    par.tempo_camara_s = 0.0
     # Embrulha `pedido.repos` em lista mutável de 1 elemento para que `_passagem_par` possa zerá-lo após aguardar.
     repos = [pedido.repos]
     ctx.log.registrar(env.now, par.lider.comboio, "desmembra_coordenado", sid, grupos_u=ku, grupos_d=kd,
@@ -574,8 +621,9 @@ def executar_par(env: simpy.Environment, par: Par, ctx: Contexto, tipo: str, ped
             destino = dest[dono_id]
         else:
             destino = dest[ex_id] if impar or j == 2 * m else origem[ex_id]
-        yield from _passagem_par(env, ctx, est, tipo, executor.comboio, par.lider.seg, de, para, pos[ex_id], destino, car,
-                                 extra, repos, dono_id if carregada else None)
+        t_cam_p = yield from _passagem_par(env, ctx, est, tipo, executor.comboio, par.lider.seg, de, para, pos[ex_id], destino, car,
+                                           extra, repos, dono_id if carregada else None)
+        par.tempo_camara_s += t_cam_p
         pos[ex_id] = destino
         executor.comboio.posicao_no = destino
         if carregada:
@@ -590,7 +638,14 @@ def executar_par(env: simpy.Environment, par: Par, ctx: Contexto, tipo: str, ped
         yield env.timeout(max(d_ru, d_rd))
     for c in (pu, pd):
         ctx.log.registrar(env.now, c.comboio, "reagrupa", sid)
-    ctx.log.registrar(env.now, par.lider.comboio, "liberou_eclusa" if tipo == "eclusa" else "liberou_travessia", sid)
+    dur_occ_par = max(0.0, env.now - pedido.t_autorizado)
+    if tipo == "eclusa":
+        ctx.log.registrar(env.now, par.lider.comboio, "liberou_eclusa", sid, desmembrou=True, coordenado=True,
+                          duracao_ocupacao_s=dur_occ_par, tempo_camara_s=par.tempo_camara_s,
+                          tempo_deslocamento_pe_s=max(0.0, dur_occ_par - par.tempo_camara_s))
+    else:
+        ctx.log.registrar(env.now, par.lider.comboio, "liberou_travessia", sid, desmembrou=True, coordenado=True,
+                          duracao_ocupacao_s=dur_occ_par)
     pedido.liberado.succeed()
     for lado, no in ((s1, p1.no_origem), (s2, p2.no_origem), (s2, dest[p1.comboio.id]), (s1, dest[p2.comboio.id])):
         est.liberar_espera(lado, no)
@@ -616,6 +671,7 @@ def operar_eclusa(env: simpy.Environment, comboio: Comboio, seg: Segmento, ctx: 
        - Desmembramento (`k >= 2`): deixa `k - 1` grupos na espera -> laço de `2k - 1` passagens alternando
          levar grupos e retornar escoteiro -> reagrupa no lado oposto -> libera a eclusa e sai.
     """
+    t_seg_ini = env.now
     g = ctx.grafo
     ecl = ctx.eclusa(seg.estrutura_id)
     geo = ecl.geo
@@ -630,13 +686,19 @@ def operar_eclusa(env: simpy.Environment, comboio: Comboio, seg: Segmento, ctx: 
     extra = dict(estrutura_id=seg.estrutura_id)
 
     # 1. Tentativa de coordenação por empresa (apenas quando desmembra e coordenação ligada).
-    modo, par, no_s = "solo", None, None
+    modo, par, no_s, esp_parc_s = "solo", None, None, 0.0
     if desmembra and ctx.params.coordenacao_ativa:            # coordenação por empresa (etapa 8)
-        modo, par, no_s = yield from pareamento_previo(env, comboio, seg, ctx, carregado, ecl, lado, entrada, plano)
+        modo, par, no_s, esp_parc_s = yield from pareamento_previo(env, comboio, seg, ctx, carregado, ecl, lado, entrada, plano)
         if modo == "seguidor":                                 # quem executa é o líder; depois segue para a saída
+            t_pronto = env.now
             yield par.concluido
+            fila_seg_s = max(0.0, par.t_inicio_execucao - t_pronto)
             yield from percorrer_arcos(env, comboio, geo.caminho(comboio.posicao_no, saida), ctx, carregado,
                                        fase="saida", **extra)
+            dur_tot = env.now - t_seg_ini
+            _registrar_fim_segmento(ctx, env, comboio, seg.estrutura_id, "eclusa", dur_tot, fila_s=fila_seg_s,
+                                    transposicao_s=max(0.0, dur_tot - fila_seg_s), camara_s=par.tempo_camara_s,
+                                    desmembrou=True)
             return
 
     # 2. Entrada na fila e ida opcional ao ponto de espera.
@@ -656,19 +718,35 @@ def operar_eclusa(env: simpy.Environment, comboio: Comboio, seg: Segmento, ctx: 
         ctx.log.registrar(env.now, comboio, "chegada_espera", seg.estrutura_id, no=no_s, lado=lado,
                           motivo="desmembrar" if desmembra else "eclusa_ocupada")
         yield from percorrer_arcos(env, comboio, geo.caminho(entrada, no_s), ctx, carregado, fase="ate_espera", **extra)
+        t_cheg_pe = env.now
         if not desmembra and not pedido.autorizado.triggered:   # só amarra na fila se ainda não foi autorizado (B4)
             yield from amarrar(env, comboio, ctx, seg.estrutura_id, 1, "amarrar_na_fila", no_s)
+    else:
+        t_cheg_pe = env.now
 
     # 3. Aguarda autorização exclusiva da eclusa (com promoção secundário -> principal se aplicável).
     no_s = yield from _aguardar_autorizacao_com_promocao(
         env, comboio, ctx, ecl, pedido, no_s, carregado, amarrar_ao_promover=(not desmembra), lado=lado, **extra
     )
+    fila_s = max(0.0, env.now - t_cheg_pe)
     if modo == "lider":
         par.lider.no_origem = no_s
+        t_antes_pronto = env.now
         yield par.seguidor_pronto
+        esp_pronto = max(0.0, env.now - t_antes_pronto)
+        if esp_pronto > 0.0:
+            ctx.log.registrar(env.now, comboio, "fim_espera_parceiro", seg.estrutura_id, desfecho="pareado",
+                              espera_efetiva_s=esp_pronto, espera_desde_intencao_s=esp_pronto,
+                              motivo="seguidor_pronto", viagem_id=comboio.viagem_id)
+        esp_parc_s += esp_pronto
         yield from executar_par(env, par, ctx, "eclusa", pedido)
         yield from percorrer_arcos(env, comboio, geo.caminho(comboio.posicao_no, saida), ctx, carregado,
                                    fase="saida", **extra)
+        dur_tot = env.now - t_seg_ini
+        _registrar_fim_segmento(ctx, env, comboio, seg.estrutura_id, "eclusa", dur_tot, fila_s=fila_s,
+                                espera_parceiro_s=esp_parc_s,
+                                transposicao_s=max(0.0, dur_tot - fila_s - esp_parc_s),
+                                camara_s=par.tempo_camara_s, desmembrou=True)
         return
 
     # 4. Início da operação solo: reposicionamento já pode estar rodando em paralelo (`pedido.repos`).
@@ -685,6 +763,7 @@ def operar_eclusa(env: simpy.Environment, comboio: Comboio, seg: Segmento, ctx: 
 
     no_o: Optional[str] = None
     carregando = 0
+    tempo_camara_acum = 0.0
     for i, p in enumerate(passagens, start=1):
         retorno = p is not None and not p.chatas
         de, para = (outro, lado) if retorno else (lado, outro)
@@ -694,6 +773,7 @@ def operar_eclusa(env: simpy.Environment, comboio: Comboio, seg: Segmento, ctx: 
 
         # (a) Aproximação até o nó de câmara do lado `de`
         yield from percorrer_arcos(env, comboio, geo.caminho(posicao, geo.cam[de]), ctx, car, fase="aproximacao", **extra_p)
+        t_cam0 = env.now
         if repos is not None:
             yield repos                                   # espera o reposicionamento, se ainda não terminou
             repos = None
@@ -711,14 +791,23 @@ def operar_eclusa(env: simpy.Environment, comboio: Comboio, seg: Segmento, ctx: 
                           nivel=para, retorno_vazio=retorno)
         # (c) Travessia interna da(s) câmara(s) (em eclusa de 1 câmara, `cam[de] == cam[para]`, custo 0)
         yield from percorrer_arcos(env, comboio, geo.caminho(geo.cam[de], geo.cam[para]), ctx, car, fase="camara", **extra_p)
+        tempo_camara_acum += env.now - t_cam0
 
         # (d) Caso passagem inteira: navega até `saida` e libera a eclusa ao cruzar a distância do ponto de espera.
         if not desmembra:                                 # sai direto; libera a eclusa ao passar pelo ponto de espera
             def liberar():
-                ctx.log.registrar(env.now, comboio, "liberou_eclusa", seg.estrutura_id)
+                dur_occ = max(0.0, env.now - pedido.t_autorizado)
+                ctx.log.registrar(env.now, comboio, "liberou_eclusa", seg.estrutura_id, desmembrou=False,
+                                  coordenado=False, duracao_ocupacao_s=dur_occ, tempo_camara_s=tempo_camara_acum,
+                                  tempo_deslocamento_pe_s=max(0.0, dur_occ - tempo_camara_acum))
                 pedido.liberado.succeed()
             yield from percorrer_arcos(env, comboio, geo.caminho(geo.cam[para], saida), ctx, car, marco_m=geo.d_esp[para],
                                        ao_marco=liberar, fase="saida", **extra_p)
+            dur_tot = env.now - t_seg_ini
+            _registrar_fim_segmento(ctx, env, comboio, seg.estrutura_id, "eclusa", dur_tot, fila_s=fila_s,
+                                    espera_parceiro_s=esp_parc_s,
+                                    transposicao_s=max(0.0, dur_tot - fila_s - esp_parc_s),
+                                    camara_s=tempo_camara_acum, desmembrou=False)
             return
 
         # (e) Caso desmembramento: leva o grupo ao ponto de espera do lado `para` ou volta a `no_s` buscar o próximo.
@@ -745,10 +834,18 @@ def operar_eclusa(env: simpy.Environment, comboio: Comboio, seg: Segmento, ctx: 
 
     # 5. Fim do desmembramento: libera a eclusa, libera o ponto de espera de saída e segue até o nó `saida`.
     ctx.log.registrar(env.now, comboio, "reagrupa", seg.estrutura_id)
-    ctx.log.registrar(env.now, comboio, "liberou_eclusa", seg.estrutura_id)
+    dur_occ = max(0.0, env.now - pedido.t_autorizado)
+    ctx.log.registrar(env.now, comboio, "liberou_eclusa", seg.estrutura_id, desmembrou=True, coordenado=False,
+                      duracao_ocupacao_s=dur_occ, tempo_camara_s=tempo_camara_acum,
+                      tempo_deslocamento_pe_s=max(0.0, dur_occ - tempo_camara_acum))
     pedido.liberado.succeed()
     ecl.liberar_espera(outro, posicao)
     yield from percorrer_arcos(env, comboio, geo.caminho(posicao, saida), ctx, carregado, fase="saida", **extra)
+    dur_tot = env.now - t_seg_ini
+    _registrar_fim_segmento(ctx, env, comboio, seg.estrutura_id, "eclusa", dur_tot, fila_s=fila_s,
+                            espera_parceiro_s=esp_parc_s,
+                            transposicao_s=max(0.0, dur_tot - fila_s - esp_parc_s),
+                            camara_s=tempo_camara_acum, desmembrou=True)
 
 
 # ------------------------------------------------------------------------------------------ ponte e canal (etapa 6)
@@ -760,6 +857,8 @@ def operar_travessia(env: simpy.Environment, comboio: Comboio, seg: Segmento, ct
     O tempo dentro da estrutura é puramente o deslocamento pelos arcos na velocidade normativa do gpkg
     (ex.: 3,88 nós em pontes, 4 nós em áreas de segurança) + amarrações de 2 min quando há espera/desmembramento.
     """
+    t_seg_ini = env.now
+    tipo_seg = seg.tipo.value
     g = ctx.grafo
     est = ctx.travessia(seg.estrutura_id)
     geo = est.geo
@@ -772,13 +871,18 @@ def operar_travessia(env: simpy.Environment, comboio: Comboio, seg: Segmento, ct
     k = plano.n_grupos() if plano else 1
     extra = dict(estrutura_id=seg.estrutura_id)
 
-    modo, par, no_s = "solo", None, None
+    modo, par, no_s, esp_parc_s = "solo", None, None, 0.0
     if desmembra and ctx.params.coordenacao_ativa:            # coordenação por empresa (etapa 8)
-        modo, par, no_s = yield from pareamento_previo(env, comboio, seg, ctx, carregado, est, lado, entrada, plano)
+        modo, par, no_s, esp_parc_s = yield from pareamento_previo(env, comboio, seg, ctx, carregado, est, lado, entrada, plano)
         if modo == "seguidor":
+            t_pronto = env.now
             yield par.concluido
+            fila_seg_s = max(0.0, par.t_inicio_execucao - t_pronto)
             yield from percorrer_arcos(env, comboio, geo.caminho(comboio.posicao_no, saida), ctx, carregado,
                                        fase="saida", **extra)
+            dur_tot = env.now - t_seg_ini
+            _registrar_fim_segmento(ctx, env, comboio, seg.estrutura_id, tipo_seg, dur_tot, fila_s=fila_seg_s,
+                                    transposicao_s=max(0.0, dur_tot - fila_seg_s), desmembrou=True)
             return
     vai_esperar = desmembra or not est.livre()
     dur_est = tempo_estrutural_segmento_s(ctx, comboio, seg, carregado)
@@ -793,17 +897,32 @@ def operar_travessia(env: simpy.Environment, comboio: Comboio, seg: Segmento, ct
         ctx.log.registrar(env.now, comboio, "chegada_espera", seg.estrutura_id, no=no_s, lado=lado,
                           motivo="desmembrar" if desmembra else "travessia_ocupada")
         yield from percorrer_arcos(env, comboio, geo.caminho(entrada, no_s), ctx, carregado, fase="ate_espera", **extra)
+        t_cheg_pe = env.now
         if not desmembra and not pedido.autorizado.triggered:   # só amarra na fila se ainda não foi autorizado (B4)
             yield from amarrar(env, comboio, ctx, seg.estrutura_id, 1, "amarrar_na_fila", no_s)
+    else:
+        t_cheg_pe = env.now
     no_s = yield from _aguardar_autorizacao_com_promocao(
         env, comboio, ctx, est, pedido, no_s, carregado, amarrar_ao_promover=(not desmembra), lado=lado, **extra
     )
+    fila_s = max(0.0, env.now - t_cheg_pe)
     if modo == "lider":
         par.lider.no_origem = no_s
+        t_antes_pronto = env.now
         yield par.seguidor_pronto
+        esp_pronto = max(0.0, env.now - t_antes_pronto)
+        if esp_pronto > 0.0:
+            ctx.log.registrar(env.now, comboio, "fim_espera_parceiro", seg.estrutura_id, desfecho="pareado",
+                              espera_efetiva_s=esp_pronto, espera_desde_intencao_s=esp_pronto,
+                              motivo="seguidor_pronto", viagem_id=comboio.viagem_id)
+        esp_parc_s += esp_pronto
         yield from executar_par(env, par, ctx, "travessia", pedido)
         yield from percorrer_arcos(env, comboio, geo.caminho(comboio.posicao_no, saida), ctx, carregado,
                                    fase="saida", **extra)
+        dur_tot = env.now - t_seg_ini
+        _registrar_fim_segmento(ctx, env, comboio, seg.estrutura_id, tipo_seg, dur_tot, fila_s=fila_s,
+                                espera_parceiro_s=esp_parc_s,
+                                transposicao_s=max(0.0, dur_tot - fila_s - esp_parc_s), desmembrou=True)
         return
 
     posicao = no_s or entrada
@@ -828,12 +947,17 @@ def operar_travessia(env: simpy.Environment, comboio: Comboio, seg: Segmento, ct
         if not desmembra:                                     # sai direto; libera ao passar pelo ponto de espera de saída
             principal_saida = geo.esperas[para][0]
             def liberar():
-                ctx.log.registrar(env.now, comboio, "liberou_travessia", seg.estrutura_id)
+                ctx.log.registrar(env.now, comboio, "liberou_travessia", seg.estrutura_id, desmembrou=False,
+                                  coordenado=False, duracao_ocupacao_s=max(0.0, env.now - pedido.t_autorizado))
                 pedido.liberado.succeed()
             yield from percorrer_arcos(env, comboio, geo.caminho(posicao, saida), ctx, car,
                                        marco_m=geo.distancia(posicao, principal_saida), ao_marco=liberar,
                                        fase="travessia", **extra_p)
             ctx.log.registrar(env.now, comboio, "fim_travessia", seg.estrutura_id, passagem=i)
+            dur_tot = env.now - t_seg_ini
+            _registrar_fim_segmento(ctx, env, comboio, seg.estrutura_id, tipo_seg, dur_tot, fila_s=fila_s,
+                                    espera_parceiro_s=esp_parc_s,
+                                    transposicao_s=max(0.0, dur_tot - fila_s - esp_parc_s), desmembrou=False)
             return
 
         if retorno:
@@ -857,10 +981,15 @@ def operar_travessia(env: simpy.Environment, comboio: Comboio, seg: Segmento, ct
                 yield from amarrar(env, comboio, ctx, seg.estrutura_id, k - 1, "reagrupar_comboio", destino)
 
     ctx.log.registrar(env.now, comboio, "reagrupa", seg.estrutura_id)
-    ctx.log.registrar(env.now, comboio, "liberou_travessia", seg.estrutura_id)
+    ctx.log.registrar(env.now, comboio, "liberou_travessia", seg.estrutura_id, desmembrou=True, coordenado=False,
+                      duracao_ocupacao_s=max(0.0, env.now - pedido.t_autorizado))
     pedido.liberado.succeed()
     est.liberar_espera(outro, posicao)
     yield from percorrer_arcos(env, comboio, geo.caminho(posicao, saida), ctx, carregado, fase="saida", **extra)
+    dur_tot = env.now - t_seg_ini
+    _registrar_fim_segmento(ctx, env, comboio, seg.estrutura_id, tipo_seg, dur_tot, fila_s=fila_s,
+                            espera_parceiro_s=esp_parc_s,
+                            transposicao_s=max(0.0, dur_tot - fila_s - esp_parc_s), desmembrou=True)
 
 
 # ------------------------------------------------------------------------------------------ terminais (etapa 9)
@@ -884,6 +1013,7 @@ def operar_terminal(env: simpy.Environment, comboio: Comboio, seg: Segmento, ctx
     4. Após a última barcaça, amarra o comboio em `Saida` (2 min), atualiza `comboio.carregado` e
        `comboio.produto`, libera o berço (`pedido.liberado.succeed()`) e navega para o rio (`sair_para`).
     """
+    t_seg_ini = env.now
     term = ctx.terminal(seg.estrutura_id)
     geo = term.geo
     car_efetivo = comboio.carregado if carregado is None else carregado
@@ -906,6 +1036,9 @@ def operar_terminal(env: simpy.Environment, comboio: Comboio, seg: Segmento, ctx
         if sair_para and sair_para != geo.saida:
             yield from percorrer_arcos(env, comboio, geo.caminho(geo.saida, sair_para), ctx, carregado=False,
                                        fase="saida", **extra)
+        dur_tot = env.now - t_seg_ini
+        _registrar_fim_segmento(ctx, env, comboio, term.id, "terminal", dur_tot,
+                                operacao_terminal_s=dur_tot, operacao_terminal="saida")
         return
 
     # Modo 2 — Chegada vazia (ex.: fim da volta vazia ao terminal de origem, pronto para o próximo carregamento)
@@ -920,6 +1053,9 @@ def operar_terminal(env: simpy.Environment, comboio: Comboio, seg: Segmento, ctx
                           tonelagem_t=comboio.tonelagem_t, carregado=comboio.carregado,
                           viagem_id=comboio.viagem_id)
         term.liberar_espera(no_esp)
+        dur_tot = env.now - t_seg_ini
+        _registrar_fim_segmento(ctx, env, comboio, term.id, "terminal", dur_tot,
+                                operacao_terminal_s=dur_tot, operacao_terminal="chegada")
         return
 
     # Modo 3/4 — Carregamento ou descarregamento completo
@@ -939,6 +1075,7 @@ def operar_terminal(env: simpy.Environment, comboio: Comboio, seg: Segmento, ctx
 
     ctx.log.registrar(env.now, comboio, "chegada_espera", term.id, no=no_esp, motivo=operacao,
                       tonelagem_t=comboio.tonelagem_t, carregado=comboio.carregado, viagem_id=comboio.viagem_id)
+    t_cheg_pe = env.now
 
     # Solicita um berço; se todos estiverem ocupados, amarra na fila no ponto de espera.
     ocupado = not term.livre()
@@ -956,6 +1093,7 @@ def operar_terminal(env: simpy.Environment, comboio: Comboio, seg: Segmento, ctx
     no_esp = yield from _aguardar_autorizacao_com_promocao(
         env, comboio, ctx, term, pedido, no_esp, car_espera, amarrar_ao_promover=True, **extra
     )
+    fila_s = max(0.0, env.now - t_cheg_pe)
     berco = pedido.autorizado.value
 
     prod = produto if produto is not None else comboio.produto
@@ -1044,6 +1182,9 @@ def operar_terminal(env: simpy.Environment, comboio: Comboio, seg: Segmento, ctx
     if sair_para and sair_para != geo.saida:
         yield from percorrer_arcos(env, comboio, geo.caminho(geo.saida, sair_para), ctx, carregado=comboio.carregado,
                                    fase="saida", **extra)
+    dur_tot = env.now - t_seg_ini
+    _registrar_fim_segmento(ctx, env, comboio, term.id, "terminal", dur_tot, fila_s=fila_s,
+                            operacao_terminal_s=max(0.0, dur_tot - fila_s), operacao_terminal=operacao)
 
 
 # ------------------------------------------------------------------------------------------ orquestração de rotas e viagens
@@ -1099,13 +1240,14 @@ def executar_viagem(env: simpy.Environment, comboio: Comboio, viagem, ctx: Conte
     rota_ida = ctx.roteador.rota(viagem.origem, viagem.destino, comboio, carregado=viagem.carregado)
     ctx.log.registrar(env.now, comboio, "inicio_viagem", viagem.origem, viagem_id=viagem.id,
                       origem=viagem.origem, destino=viagem.destino, carregado=viagem.carregado,
-                      volta=viagem.volta, produto=viagem.produto)
+                      volta=viagem.volta, produto=viagem.produto, extensao_rota_m=rota_ida.extensao_m)
     yield from executar_rota(env, comboio, rota_ida, ctx, carregado=viagem.carregado)
     if viagem.volta:
         comboio.definir_viagem(origem=viagem.destino, destino=viagem.origem, produto=None)
         rota_volta = ctx.roteador.rota(viagem.destino, viagem.origem, comboio, carregado=False)
         ctx.log.registrar(env.now, comboio, "inicio_volta", viagem.destino, viagem_id=viagem.id,
-                          origem=viagem.destino, destino=viagem.origem, carregado=False)
+                          origem=viagem.destino, destino=viagem.origem, carregado=False,
+                          extensao_rota_m=rota_volta.extensao_m)
         yield from executar_rota(env, comboio, rota_volta, ctx, carregado=False)
     comboio.viagens_concluidas += 1
     ctx.log.registrar(env.now, comboio, "fim_viagem", comboio.posicao_no or viagem.destino, viagem_id=viagem.id,
@@ -1173,6 +1315,7 @@ def rodar_entrada(grafo: Grafo, entrada, coordenacao: Optional[bool] = None,
     g = entrada.aplicar_no_grafo(grafo)
     ctx = criar_contexto(g, params, config_eclusas=entrada.eclusas, config_terminais=entrada.terminais,
                          amostrador=amostrador, estocastico=perfil_est)
+    ctx.until_s = until_s
     if getattr(entrada, "demanda", None):
         from .demanda import DespachanteDemanda, calcular_atrasos_iniciais_s, executar_ciclo_demanda
         desp = DespachanteDemanda(ctx.env, entrada.demanda, bissexto=bissexto)

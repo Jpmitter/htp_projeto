@@ -193,6 +193,7 @@ class Pedido:
     sentido: Optional[str] = None                     # 'descendo' | 'subindo' (fallback: lado=='montante' -> descendo)
     par: bool = False                                 # True em operação coordenada (há comboios nos 2 lados; 0 reposicionamento)
     duracao_estimada_s: float = 0.0                   # estimativa de ocupação usada pelo ETA com filas ao vivo (`previsao.py`)
+    t_autorizado: float = 0.0                         # instante real de autorização em `_gestor`
 
 
 class PoliticaEclusagem:
@@ -328,6 +329,7 @@ class EstruturaComFila:
             self.ocupada = True
             self._ocupante_comboio_id = pedido.comboio.id
             self._ocupante_fim_est_s = self.env.now + pedido.duracao_estimada_s if pedido.duracao_estimada_s > 0 else 0.0
+            pedido.t_autorizado = self.env.now
             self.ctx.log.registrar(self.env.now, pedido.comboio, "autorizado", self.id,
                                    espera_fila_s=self.env.now - pedido.chegada_s, **pedido.detalhes)
             self._ao_autorizar(pedido)

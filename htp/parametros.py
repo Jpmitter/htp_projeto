@@ -46,7 +46,8 @@ class Parametros:
     custo_desmembramento_s: float = 0.0        # Penalidade no Dijkstra por arco que exige desmembrar (só desempata rotas)
     vel_carregado_nos: float = 10.0 * KMH_PARA_NOS   # 10 km/h = 10/1,852 ≈ 5,3996 nós (onde o .gpkg não fixa limite)
     vel_vazio_nos: float = 8.0                       # 8,0 nós (onde o .gpkg não fixa limite)
-    vel_ponte_nos: float = 3.88                      # Teto explícito sob pontes (carregado e vazio)
+    vel_ponte_carregado_nos: float = 2.91            # Teto normativo sob pontes quando carregado (NPCF-TP)
+    vel_ponte_vazio_nos: float = 3.88                # Teto normativo sob pontes quando vazio / escoteiro (NPCF-TP)
 
     # --- Eclusagem e amarrações (etapas 5 e 6) ---
     # Nota: enchimento/esvaziamento agora vem direto do .gpkg v11 (`Ecl_Tempo_Enchimento_min`).

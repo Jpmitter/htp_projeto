@@ -8,7 +8,8 @@ from htp.eclusa import GeometriaEclusa, GeometriaTravessia
 from htp.modelos import TipoSegmento
 from htp.velocidade import NO_PARA_MS
 
-V_PONTE = 3.88 * NO_PARA_MS
+V_PONTE_CAR = 2.91 * NO_PARA_MS
+V_PONTE_VAZ = 3.88 * NO_PARA_MS
 V_CARREGADO = (10 / 1.852) * NO_PARA_MS
 T_AM = 120.0
 
@@ -55,17 +56,24 @@ def test_geometria_de_todas_as_pontes_e_canais(grafo):
 
 # ------------------------------------------------------------------------------------------ ponte
 def test_ponte_inteira_so_deslocamento_na_velocidade_do_gpkg(grafo):
-    c = comboio_padrao("A", linhas=1)                       # 1 x 2: cabe inteiro
+    c = comboio_padrao("A", linhas=1)                       # 1 x 2 carregado: cabe inteiro (limite 2,91 nós)
     r = rota_travessia(grafo, "EST34", c)
     ctx = rodar(grafo, [(c, r, 0)])
     geo = GeometriaTravessia(grafo, "EST34")
     assert ev(ctx, "chegada_espera") == []                  # sem fila e sem desmembrar: vai direto
-    assert ctx.env.now == pytest.approx(geo.distancia(geo.pontas["jusante"], geo.pontas["montante"]) / V_PONTE, rel=1e-9)
-    assert all(e.detalhes["vel_nos"] == 3.88 and e.detalhes["limitada_por"] == "norma" for e in ev(ctx, "percurso_arco"))
+    assert ctx.env.now == pytest.approx(geo.distancia(geo.pontas["jusante"], geo.pontas["montante"]) / V_PONTE_CAR, rel=1e-9)
+    assert all(e.detalhes["vel_nos"] == 2.91 and e.detalhes["limitada_por"] == "norma" for e in ev(ctx, "percurso_arco"))
     # libera a ponte ao passar pelo ponto de espera principal do lado de saída
     lib = ev(ctx, "liberou_travessia")[0].t
-    assert lib == pytest.approx(geo.distancia(geo.pontas["jusante"], geo.esperas["montante"][0]) / V_PONTE, rel=1e-9)
+    assert lib == pytest.approx(geo.distancia(geo.pontas["jusante"], geo.esperas["montante"][0]) / V_PONTE_CAR, rel=1e-9)
     assert lib < ctx.env.now
+
+    # Comboio vazio passa a 3,88 nós
+    c_vaz = comboio_padrao("B", linhas=1, carregado=False)
+    r_vaz = Roteador(grafo).rota(geo.pontas["jusante"], geo.pontas["montante"], c_vaz, carregado=False)
+    ctx_vaz = rodar(grafo, [(c_vaz, r_vaz, 0)])
+    assert ctx_vaz.env.now == pytest.approx(geo.distancia(geo.pontas["jusante"], geo.pontas["montante"]) / V_PONTE_VAZ, rel=1e-9)
+    assert all(e.detalhes["vel_nos"] == 3.88 and e.detalhes["limitada_por"] == "norma" for e in ev(ctx_vaz, "percurso_arco"))
 
 
 def test_passagem_exclusiva_e_fila_com_amarracao(grafo):
@@ -98,9 +106,10 @@ def test_duplo_tiete_desmembra_na_ponte(grafo):
     am = ev(ctx, "amarracao_desmembramento")
     assert sum(e.detalhes["operacoes"] for e in am) == 4 and sum(e.detalhes["duracao_s"] for e in am) == 4 * T_AM
     s_, o_ = geo.esperas["jusante"][0], geo.esperas["montante"][0]
-    d = (geo.distancia(geo.pontas["jusante"], s_) + geo.distancia(s_, o_) + geo.distancia(o_, s_) + geo.distancia(s_, o_)
-         + geo.distancia(o_, geo.pontas["montante"]))
-    assert ctx.env.now == pytest.approx(d / V_PONTE + 4 * T_AM, rel=1e-9)
+    d_car = (geo.distancia(geo.pontas["jusante"], s_) + 2 * geo.distancia(s_, o_)
+             + geo.distancia(o_, geo.pontas["montante"]))
+    d_vaz = geo.distancia(o_, s_)                           # retorno escoteiro a 3,88 nós
+    assert ctx.env.now == pytest.approx(d_car / V_PONTE_CAR + d_vaz / V_PONTE_VAZ + 4 * T_AM, rel=1e-9)
     assert ev(ctx, "reagrupa")[0].t == pytest.approx(ev(ctx, "liberou_travessia")[0].t)
 
 

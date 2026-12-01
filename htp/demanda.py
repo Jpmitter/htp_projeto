@@ -367,7 +367,8 @@ def executar_ciclo_demanda(env: simpy.Environment, comboio: Comboio, despachante
         rota_ida = ctx.roteador.rota(item.origem, item.destino, sub, carregado=True)
         ctx.log.registrar(env.now, sub, "inicio_viagem", item.origem, viagem_id=vid, mes=item.mes,
                           origem=item.origem, destino=item.destino, carregado=True, volta=True,
-                          produto=item.produto, tonelagem_alvo_t=carga_t, parcial=parcial, n_barcacas=n_barcacas)
+                          produto=item.produto, tonelagem_alvo_t=carga_t, parcial=parcial, n_barcacas=n_barcacas,
+                          extensao_rota_m=rota_ida.extensao_m)
         yield from executar_rota(env, sub, rota_ida, ctx, carregado=True, tonelagem_alvo_t=carga_t)
         despachante.registrar_entrega(lote, carga_t)
 
@@ -376,7 +377,7 @@ def executar_ciclo_demanda(env: simpy.Environment, comboio: Comboio, despachante
         rota_volta = ctx.roteador.rota(item.destino, item.origem, sub, carregado=False)
         ctx.log.registrar(env.now, sub, "inicio_volta", item.destino, viagem_id=vid, mes=item.mes,
                           origem=item.destino, destino=item.origem, carregado=False,
-                          parcial=parcial, n_barcacas=n_barcacas)
+                          parcial=parcial, n_barcacas=n_barcacas, extensao_rota_m=rota_volta.extensao_m)
         yield from executar_rota(env, sub, rota_volta, ctx, carregado=False)
 
         comboio.posicao_no = sub.posicao_no

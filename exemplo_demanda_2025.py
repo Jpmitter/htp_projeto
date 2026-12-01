@@ -20,8 +20,8 @@ from pathlib import Path
 from openpyxl import load_workbook
 
 from htp import (carregar_entrada, carregar_grafo, comparar_ab, comparar_ab_replicacoes, criar_planilha_modelo,
-                 exportar_replicacoes_xlsx, ler_demanda_hidrovia_xlsx, preencher_aba_demanda,
-                 preencher_distribuicoes_padrao, rodar_entrada)
+                 exportar_pacote_padronizado, exportar_replicacoes_xlsx, ler_demanda_hidrovia_xlsx,
+                 preencher_aba_demanda, preencher_distribuicoes_padrao, rodar_entrada)
 from htp.frota_padrao import (CALADO_CARREGADA_PADRAO_M, CHATA_BOCA_M, CHATA_CALADO_VAZIA_M, CHATA_COMP_M,
                               EMPURRADOR_BOCA_M, EMPURRADOR_CALADO_M, EMPURRADOR_COMP_M)
 
@@ -144,6 +144,7 @@ if __name__ == "__main__":
     ano_todo = "--ano-todo" in sys.argv
     estocastico = "--estocastico" in sys.argv
     n_rep = next((int(a.split("=", 1)[1]) for a in sys.argv if a.startswith("--replicacoes=")), 0)
+    pasta_saida = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--pasta-saida=")), "saidas")
     gpkg = _gpkg_mais_recente()
     grafo = carregar_grafo(gpkg)
     xlsx = "dados/entrada_demanda_2025.xlsx"
@@ -161,7 +162,8 @@ if __name__ == "__main__":
         aq_extra = (14 * 86400.0) if (ano_todo and ent_sem.parametros.aquecimento_s == 0.0) else None
         ab_mc = comparar_ab_replicacoes(grafo, ent_sem, n_replicacoes=n_rep, estocastico=True,
                                         aquecimento_extra_s=aq_extra, progresso=True)
-        arq_saida = "saidas/validacao_2025_monte_carlo.xlsx" if ano_todo else "saidas/fev_2025_monte_carlo.xlsx"
+        nome_mc = "validacao_2025_monte_carlo.xlsx" if ano_todo else "fev_2025_monte_carlo.xlsx"
+        arq_saida = str(Path(pasta_saida) / nome_mc)
         exportar_replicacoes_xlsx(ab_mc, arq_saida)
         _imprimir_relatorio_mc(ab_mc, ano_todo, arq_saida)
         sys.exit(0)
@@ -169,19 +171,28 @@ if __name__ == "__main__":
     ctx_com = rodar_entrada(grafo, ent_com, coordenacao=True, estocastico=estocastico)
     ab = comparar_ab(ctx_sem, ctx_com)
 
+    suf = "2025" if ano_todo else "fev_2025"
+    pac_sem = exportar_pacote_padronizado(ab["sem_coordenacao"], pasta_saida, prefixo=f"sem_coord_{suf}_")
+    pac_com = exportar_pacote_padronizado(ab["com_coordenacao"], pasta_saida, prefixo=f"com_coord_{suf}_")
+
     rotulo = "FEV–DEZ 2025 (ANO COMPLETO)" if ano_todo else "FEVEREIRO 2025 (AMOSTRA RÁPIDA)"
     print(f"=== CENÁRIO BASE {rotulo} — 17 COMBOIOS (LDC, TNPM_PBV, EGTM) ===")
     for nome, chave in (("SEM coordenação", "sem_coordenacao"), ("COM coordenação", "com_coordenacao")):
         k = ab[chave]
         dem = k["demanda"]
+        g = k["geral"]
         print(f"\n  {nome}:")
-        print(f"    Horizonte concluído:  {k['geral']['tempo_total_h']/24:.1f} dias")
+        print(f"    Horizonte concluído:  {g['tempo_total_h']/24:.1f} dias")
         print(f"    Volume entregue:      {dem['volume_entregue_t']:,.0f} / {dem['volume_planejado_t']:,.0f} t ({dem['pct_entregue']:.1%})")
         print(f"    Viagens:              {dem['viagens_cheias']} cheias + {dem['viagens_parciais']} parciais")
+        print(f"    Vel. comercial (km/h): trânsito={g['vel_comercial_transito_media_kmh']:.2f} | "
+              f"ciclo livre={g['vel_comercial_ciclo_livre_media_kmh']:.2f} | efetiva={g['vel_comercial_efetiva_media_kmh']:.2f}")
         print(f"    Eclusagens / vazias:  {k['coordenacao']['total_eclusagens']} / {k['coordenacao']['total_eclusagens_vazias']}")
-        print(f"    Pareamentos:          {k['coordenacao']['n_pareamentos']} (economizou {k['coordenacao']['passagens_economizadas']} passagens)")
+        print(f"    Pareamentos:          {k['coordenacao']['n_pareamentos']} (economizou {k['coordenacao']['passagens_economizadas']} passagens; "
+              f"espera parceiro={k['coordenacao']['espera_parceiro_total_h']:.2f} h)")
 
     d = ab["delta"]
     print(f"\nEconomia A/B: {d['eclusagens_economizadas']} eclusagens, {d['travessias_economizadas']} travessias, "
           f"fila reduzida em {d['fila_estruturas_economizada_s']/3600:.1f} h, "
           f"tempo total economizado {d['tempo_economizado_min']/60:.1f} h ({d['tempo_economizado_pct']:.1%}).")
+    print(f"Tabelas padronizadas exportadas em: {pasta_saida} ({pac_com['xlsx']} + {len(pac_com['csvs'])} CSVs por modo)")

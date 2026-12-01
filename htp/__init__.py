@@ -17,7 +17,8 @@ from .estocastico import (Distribuicao, PerfilEstocastico, comparar_ab_replicaco
                           replicacoes_para_dataframes, resumo_estatistico, rodar_replicacoes)
 from .frota import Chata, Comboio, Empurrador, distribuir_carga
 from .frota_padrao import comboio_padrao
-from .kpis import calcular_kpis, comparar_ab, exportar_kpis_csv, exportar_kpis_xlsx, kpis_para_dataframes
+from .kpis import (calcular_kpis, comparar_ab, exportar_kpis_csv, exportar_kpis_xlsx,
+                   exportar_pacote_padronizado, kpis_para_dataframes)
 from .limites import LimitesArco
 from .log import Evento, LogEventos
 from .parametros import Parametros
@@ -34,7 +35,7 @@ from .velocidade import Velocidade, velocidade_efetiva
 __all__ = ["carregar_grafo", "Grafo", "ErroGrafo", "validar", "RelatorioValidacao", "Chata", "Empurrador",
            "Comboio", "LimitesArco", "Parametros", "Roteador", "SemRota", "Rota", "Segmento", "Evento",
            "LogEventos", "calcular_kpis", "comparar_ab", "kpis_para_dataframes", "exportar_kpis_xlsx",
-           "exportar_kpis_csv", "Contexto", "criar_contexto", "executar_rota", "executar_viagem", "navegar",
+           "exportar_kpis_csv", "exportar_pacote_padronizado", "Contexto", "criar_contexto", "executar_rota", "executar_viagem", "navegar",
            "Velocidade", "velocidade_efetiva", "comboio_padrao", "planejar_desmembramento", "PlanoPassagens",
            "Passagem", "ImpossivelDesmembrar", "Eclusa", "PoliticaEclusagem", "PoliticaFIFO", "PoliticaMesmoNivel",
            "PoliticaDescendoPrimeiro", "PoliticaVazioDescendo", "criar_politica_fila", "ConfigEclusa",
