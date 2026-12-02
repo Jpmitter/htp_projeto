@@ -24,7 +24,7 @@ OPCOES_MODO_DESPACHO = ("mensal_lote", "semanal", "diario", "estocastico_poisson
 @dataclass
 class Parametros:
     # --- Coordenação por empresa / global (etapa 8) ---
-    janela_coordenacao_s: float = 50 * 60      # W: se o parceiro chega em até W segundos, aguarda para trocar chatas
+    janela_coordenacao_s: float = 30 * 60      # W: se o parceiro chega em até W segundos, aguarda para trocar chatas (padrão 30 min após C7)
     coordenacao_ativa: bool = True             # Permite rodar o mesmo cenário A/B (com e sem coordenação)
     escopo_coordenacao: str = "empresa"        # 'empresa' (só mesma empresa) | 'global' (qualquer empresa)
 

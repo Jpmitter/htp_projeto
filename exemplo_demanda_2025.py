@@ -38,17 +38,19 @@ def gerar_planilha_cenario_2025(
     meses: tuple[int, ...] | None = None,
     modo_despacho: str = "diario",
     partida_escalonada: bool = False,
+    janela_coordenacao_min: float = 30.0,
 ) -> None:
     """Cria a planilha completa do cenário base 2025 com as 3 empresas (17 comboios) e a aba Demanda preenchida."""
     criar_planilha_modelo(caminho_xlsx, grafo)
     wb = load_workbook(caminho_xlsx)
 
-    # 0. Define os parâmetros operacionais padrão do Cenário Base 2025 (`diario`, sem escalonar e sem warm-up)
+    # 0. Define os parâmetros operacionais padrão do Cenário Base 2025 (`diario`, sem escalonar, sem warm-up, W=30 min)
     ws_p = wb["Parametros"]
     ajustes = {
         "modo_despacho": modo_despacho,
         "partida_escalonada": "sim" if partida_escalonada else "nao",
         "aquecimento_dias": 0,
+        "janela_coordenacao_min": janela_coordenacao_min,
     }
     for row in ws_p.iter_rows(min_row=2):
         chave = row[0].value

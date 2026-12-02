@@ -307,12 +307,21 @@ class DespachanteDemanda:
     def _compativel(self, lote: _LoteDemanda, comboio: Comboio) -> bool:
         return lote.item.empresa is None or lote.item.empresa == comboio.empresa
 
-    def ha_demanda_futura(self, comboio: Comboio) -> bool:
+    def ha_demanda_futura(self, comboio: Comboio, origem: Optional[str] = None) -> bool:
         """True se ainda existe algum saldo pendente (em estoque ou a chegar) compatível com `comboio`."""
-        return any(l.saldo_t > 1e-6 and self._compativel(l, comboio) for l in self.lotes)
+        return any(
+            l.saldo_t > 1e-6 and self._compativel(l, comboio) and (origem is None or l.item.origem == origem)
+            for l in self.lotes
+        )
 
-    def reservar_lote(self, comboio: Comboio) -> Optional[tuple[_LoteDemanda, float, str, bool]]:
-        """Reserva até `comboio.capacidade_t` do lote mais antigo elegível compatível com `comboio`.
+    def reservar_lote(
+        self,
+        comboio: Comboio,
+        origem: Optional[str] = None,
+        destino: Optional[str] = None,
+        capacidade_max_t: Optional[float] = None,
+    ) -> Optional[tuple[_LoteDemanda, float, str, bool]]:
+        """Reserva até `cap` do lote mais antigo elegível compatível com `comboio`.
 
         Regra de liberação (C1):
         - Libera viagem CHEIA (`carga_t = cap`) assim que `estoque_disponivel_t >= cap`;
@@ -321,10 +330,12 @@ class DespachanteDemanda:
         """
         agora = self.env.now
         self._liberar_ate(agora)
-        cap = comboio.capacidade_t
+        cap = comboio.capacidade_t if capacidade_max_t is None else float(capacidade_max_t)
         candidatos = [
             l for l in self.lotes
             if self._compativel(l, comboio)
+            and (origem is None or l.item.origem == origem)
+            and (destino is None or l.item.destino == destino)
             and (
                 l.estoque_disponivel_t >= cap - 1e-6
                 or (not l.parcelas_pendentes and l.estoque_disponivel_t > 1e-6)
@@ -468,14 +479,34 @@ def executar_ciclo_demanda(env: simpy.Environment, comboio: Comboio, despachante
     if atraso_inicial_s > 0.0:
         yield env.timeout(atraso_inicial_s)
 
+    # Origem inicial padrão do comboio: terminal de maior volume compatível (evita que o nome alfabético
+    # de um produto de retorno torne o destino a base inicial do comboio)
+    vol_por_origem: dict[str, float] = {}
+    for l in despachante.lotes:
+        if despachante._compativel(l, comboio):
+            vol_por_origem[l.item.origem] = vol_por_origem.get(l.item.origem, 0.0) + l.item.volume_t
+    pos_atual: Optional[str] = max(vol_por_origem, key=vol_por_origem.get) if vol_por_origem else None
+
     while despachante.ha_demanda_futura(comboio):
-        reserva = despachante.reservar_lote(comboio)
-        if reserva is None:
-            # Ainda há demanda em meses futuros: dorme até a próxima virada de mês
-            yield despachante.esperar_nova_demanda()
-            continue
+        # Prioriza lotes que saem da posição atual; só busca em outra origem quando não há mais demanda futura aqui
+        if pos_atual is not None and despachante.ha_demanda_futura(comboio, origem=pos_atual):
+            reserva = despachante.reservar_lote(comboio, origem=pos_atual)
+            if reserva is None:
+                yield despachante.esperar_nova_demanda()
+                continue
+        else:
+            reserva = despachante.reservar_lote(comboio)
+            if reserva is None:
+                yield despachante.esperar_nova_demanda()
+                continue
         lote, carga_t, vid, parcial = reserva
         item = lote.item
+        # Se acabou a demanda na origem atual e restou resíduo na outra ponta, reposiciona vazio antes de carregar
+        if pos_atual is not None and item.origem != pos_atual:
+            comboio.definir_viagem(viagem_id=vid, origem=pos_atual, destino=item.origem, produto=None)
+            rota_repos = ctx.roteador.rota(pos_atual, item.origem, comboio, carregado=False)
+            yield from executar_rota(env, comboio, rota_repos, ctx, carregado=False)
+            pos_atual = item.origem
         # Monta o subcomboio com o menor nº de barcaças que cobre `carga_t` (viagem parcial ou cheia)
         sub, _ = comboio.subcomboio_para_carga(carga_t)
         n_barcacas = len(sub.chatas())
@@ -490,14 +521,29 @@ def executar_ciclo_demanda(env: simpy.Environment, comboio: Comboio, despachante
         yield from executar_rota(env, sub, rota_ida, ctx, carregado=True, tonelagem_alvo_t=carga_t)
         despachante.registrar_entrega(lote, carga_t)
 
-        # Volta vazia com as mesmas `n_barcacas` até a origem para reacoplar o comboio completo
-        sub.definir_viagem(origem=item.destino, destino=item.origem, produto=None)
-        rota_volta = ctx.roteador.rota(item.destino, item.origem, sub, carregado=False)
-        ctx.log.registrar(env.now, sub, "inicio_volta", item.destino, viagem_id=vid, mes=item.mes,
-                          origem=item.destino, destino=item.origem, carregado=False,
-                          parcial=parcial, n_barcacas=n_barcacas, extensao_rota_m=rota_volta.extensao_m)
-        yield from executar_rota(env, sub, rota_volta, ctx, carregado=False)
+        # Volta até a origem mantendo EXATAMENTE o mesmo `sub` (`n_barcacas`): carrega retorno se houver (C3), senão vazio
+        reserva_ret = despachante.reservar_lote(comboio, origem=item.destino, destino=item.origem,
+                                                capacidade_max_t=sub.capacidade_t)
+        if reserva_ret is not None:
+            lote_ret, carga_ret_t, vid_ret, parcial_ret = reserva_ret
+            sub.definir_viagem(viagem_id=vid, origem=item.destino, destino=item.origem, produto=lote_ret.item.produto)
+            rota_volta = ctx.roteador.rota(item.destino, item.origem, sub, carregado=True)
+            ctx.log.registrar(env.now, sub, "inicio_volta", item.destino, viagem_id=vid, mes=item.mes,
+                              origem=item.destino, destino=item.origem, carregado=True,
+                              produto=lote_ret.item.produto, tonelagem_alvo_t=carga_ret_t,
+                              retorno_viagem_id=vid_ret, parcial=parcial, parcial_retorno=parcial_ret,
+                              n_barcacas=n_barcacas, extensao_rota_m=rota_volta.extensao_m)
+            yield from executar_rota(env, sub, rota_volta, ctx, carregado=True, tonelagem_alvo_t=carga_ret_t)
+            despachante.registrar_entrega(lote_ret, carga_ret_t)
+        else:
+            sub.definir_viagem(origem=item.destino, destino=item.origem, produto=None)
+            rota_volta = ctx.roteador.rota(item.destino, item.origem, sub, carregado=False)
+            ctx.log.registrar(env.now, sub, "inicio_volta", item.destino, viagem_id=vid, mes=item.mes,
+                              origem=item.destino, destino=item.origem, carregado=False,
+                              parcial=parcial, n_barcacas=n_barcacas, extensao_rota_m=rota_volta.extensao_m)
+            yield from executar_rota(env, sub, rota_volta, ctx, carregado=False)
 
+        pos_atual = item.origem
         comboio.posicao_no = sub.posicao_no
         comboio.esvaziar()
         comboio.viagens_concluidas += 1
