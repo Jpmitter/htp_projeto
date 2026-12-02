@@ -202,7 +202,7 @@ def tempo_de_percurso_s(ctx: Contexto, comboio: Comboio, nos: list[str], carrega
 def percorrer_arcos(env: simpy.Environment, comboio: Comboio, nos: list[str], ctx: Contexto,
                     carregado: Optional[bool] = None, marco_m: Optional[float] = None,
                     ao_marco: Optional[Callable[[], None]] = None, fator_vel: float = 1.0, *,
-                    sortear_vel: bool = False, **extra):
+                    sortear_vel: bool = False, fator_dist: float = 1.0, **extra):
     """Sub-processo SimPy que desloca `comboio` arco a arco ao longo de `nos`.
 
     Para cada par consecutivo `(u, v)`:
@@ -221,6 +221,11 @@ def percorrer_arcos(env: simpy.Environment, comboio: Comboio, nos: list[str], ct
     """
     acumulado, disparou = 0.0, False
     pares = list(zip(nos, nos[1:]))
+    eid_extra = extra.get("estrutura_id")
+    if (fator_dist == 1.0 and eid_extra and extra.get("fase") != "camara"
+            and eid_extra in ctx.grafo.estruturas
+            and ctx.grafo.estruturas[eid_extra].tipo is TipoSegmento.ECLUSA):
+        fator_dist = ctx.params.fator_distancia_pe_eclusa
     car_ef = comboio.carregado if carregado is None else carregado
     vel_sort = (ctx.estocastico.amostrar_vel_comboio_nos(comboio, ctx.params, car_ef, ctx.rng)
                 if sortear_vel and pares and ctx.estocastico is not None else None)
@@ -232,8 +237,9 @@ def percorrer_arcos(env: simpy.Environment, comboio: Comboio, nos: list[str], ct
         if fator_vel < 1.0:                                   # reduz antes de zona crítica, nunca abaixo de vel_min_nos
             reduzida = max(vel.nos * fator_vel, min(ctx.params.vel_min_nos, vel.nos))
             vel = Velocidade(reduzida, "zona_critica" if reduzida < vel.nos else vel.limitada_por, vel.assumida)
-        duracao = arco.extensao_m / vel.ms
-        if marco_m is not None and not disparou and acumulado + arco.extensao_m >= marco_m:
+        ext_eff = arco.extensao_m * fator_dist
+        duracao = ext_eff / vel.ms
+        if marco_m is not None and not disparou and acumulado + ext_eff >= marco_m:
             # Divide o arco no ponto exato do marco para chamar `ao_marco()` na hora certa.
             t1 = max(0.0, (marco_m - acumulado) / vel.ms)
             yield env.timeout(t1)
@@ -242,7 +248,7 @@ def percorrer_arcos(env: simpy.Environment, comboio: Comboio, nos: list[str], ct
             yield env.timeout(duracao - t1)
         else:
             yield env.timeout(duracao)
-        acumulado += arco.extensao_m
+        acumulado += ext_eff
         comboio.posicao_no = v
         ctx.log.registrar(env.now, comboio, "percurso_arco", arco.nome, de=u, para=v, extensao_m=arco.extensao_m,
                           duracao_s=duracao, vel_nos=vel.nos, limitada_por=vel.limitada_por,
@@ -526,6 +532,8 @@ def _passagem_par(env, ctx, est, tipo, executor: Comboio, seg_ref: Segmento, de:
                           base_normativa="; ".join(seg_ref.limites.bases_normativas), retorno_vazio=carga_de is None,
                           carga_de=carga_de)
         dur_ciclo = est.sortear_ciclo_s()
+        if extra.get("passagem", 1) >= 2 and ctx.params.eclusa_pipeline_escada_dupla and est.geo.n_camaras == 2:
+            dur_ciclo *= 0.5
         yield env.timeout(dur_ciclo)
         est.nivel = para
         est.ciclos += 1
@@ -784,6 +792,8 @@ def operar_eclusa(env: simpy.Environment, comboio: Comboio, seg: Segmento, ctx: 
                           id_regra_npcf=seg.limites.id_regra, base_normativa="; ".join(seg.limites.bases_normativas),
                           retorno_vazio=retorno)
         dur_ciclo = ecl.sortear_ciclo_s()
+        if i >= 2 and ctx.params.eclusa_pipeline_escada_dupla and ecl.geo.n_camaras == 2:
+            dur_ciclo *= 0.5
         yield env.timeout(dur_ciclo)
         ecl.nivel = para
         ecl.ciclos += 1

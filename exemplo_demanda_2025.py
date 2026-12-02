@@ -32,10 +32,22 @@ def _gpkg_mais_recente(pasta="dados") -> str:
     return str(achados[-1])
 
 
-def gerar_planilha_cenario_2025(caminho_xlsx: str, grafo, meses: tuple[int, ...] | None = None) -> None:
+def gerar_planilha_cenario_2025(
+    caminho_xlsx: str,
+    grafo,
+    meses: tuple[int, ...] | None = None,
+    modo_despacho: str = "diario",
+) -> None:
     """Cria a planilha completa do cenário base 2025 com as 3 empresas (17 comboios) e a aba Demanda preenchida."""
     criar_planilha_modelo(caminho_xlsx, grafo)
     wb = load_workbook(caminho_xlsx)
+
+    # 0. Define o modo de despacho padrão do Cenário Base 2025 (`diario` após C1)
+    ws_p = wb["Parametros"]
+    for row in ws_p.iter_rows(min_row=2):
+        if row[0].value == "modo_despacho":
+            row[1].value = modo_despacho
+            break
 
     # 1. Modelos físicos em Embarcacoes (todas as capacidades reais da tabela)
     ws_e = wb["Embarcacoes"]
@@ -145,11 +157,12 @@ if __name__ == "__main__":
     estocastico = "--estocastico" in sys.argv
     n_rep = next((int(a.split("=", 1)[1]) for a in sys.argv if a.startswith("--replicacoes=")), 0)
     pasta_saida = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--pasta-saida=")), "saidas")
+    modo_cli = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--modo-despacho=")), "diario")
     gpkg = _gpkg_mais_recente()
     grafo = carregar_grafo(gpkg)
     xlsx = "dados/entrada_demanda_2025.xlsx"
     meses = None if ano_todo else (2,)
-    gerar_planilha_cenario_2025(xlsx, grafo, meses=meses)
+    gerar_planilha_cenario_2025(xlsx, grafo, meses=meses, modo_despacho=modo_cli)
 
     ent_sem = carregar_entrada(xlsx, grafo)
     ent_com = carregar_entrada(xlsx, grafo)

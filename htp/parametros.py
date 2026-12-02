@@ -59,6 +59,8 @@ class Parametros:
     eclusa_amarracao_montante_s: float = 2 * 60
     eclusa_amarracao_jusante_s: float = 2 * 60
     amarracao_espera_s: float = 2 * 60         # Cada amarração em ponto de espera (desmembramento ou espera na fila)
+    eclusa_pipeline_escada_dupla: bool = False # C5-P2 (b2): operação em pipeline nas eclusas de 2 câmaras (ex.: EST36)
+    fator_distancia_pe_eclusa: float = 1.0     # C5-P2: fator multiplicativo sobre os arcos de aproximação/P.E. das eclusas
 
     # --- Zonas críticas (etapa 7) ---
     # Critério físico por colunas lado a lado (`zonas.py`): >= `duplo_tiete_linhas` (padrão 2) aciona vedação.

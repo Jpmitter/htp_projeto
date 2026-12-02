@@ -87,6 +87,8 @@ CAMPOS = [
     ("semente", "semente", 1.0, "inteiro", "Semente do gerador aleatório"),
     ("estocastico_ativo", "estocastico_ativo", 1.0, "sim/nao", "Ativa a amostragem estocástica (sim = sorteia distribuições; nao = modo determinístico para auditoria)"),
     ("eclusa_fator_enchimento", "eclusa_fator_enchimento", 1.0, "fator", "Fator sobre o tempo de enchimento/reposicionamento das eclusas (Ecl_Tempo_Enchimento_min do gpkg)"),
+    ("eclusa_pipeline_escada_dupla", "eclusa_pipeline_escada_dupla", 1.0, "sim/nao", "Operação em pipeline nas eclusas de 2 câmaras (C5-P2 b2)"),
+    ("fator_distancia_pe_eclusa", "fator_distancia_pe_eclusa", 1.0, "fator", "Fator multiplicativo sobre o comprimento dos arcos de aproximação/P.E. das eclusas (C5-P2)"),
     ("terminal_fator_vazao", "terminal_fator_vazao", 1.0, "fator", "Fator sobre a vazao_t_h dos terminais (usado quando o terminal não define distribuição própria)"),
     ("aquecimento_dias", "aquecimento_s", 86400.0, "dias", "Tempo de aquecimento (warm-up): eventos antes disso (fila inicial de partida simultânea) são excluídos dos KPIs; 0 = sem descarte"),
     ("partida_escalonada", "partida_escalonada", 1.0, "sim/nao", "Escalona a partida inicial dos comboios em t=0 ao longo de 1 ciclo na Demanda (evita fila artificial de criação simultânea; nao = todos em t=0)"),
@@ -270,7 +272,7 @@ def criar_planilha_modelo(caminho: str, grafo: Grafo, params: Optional[Parametro
     _cabecalho(ws, COL_PARAM)
     for chave, campo, fator, unidade, desc in CAMPOS:
         v = getattr(p, campo)
-        if campo in ("coordenacao_ativa", "estocastico_ativo", "partida_escalonada"):
+        if campo in ("coordenacao_ativa", "estocastico_ativo", "partida_escalonada", "eclusa_pipeline_escada_dupla"):
             v = "sim" if v else "nao"
         elif campo in OPCOES_PARAM:
             v = str(v)
@@ -544,7 +546,7 @@ def carregar_entrada(caminho: str, grafo: Grafo) -> Entrada:
                           f"({getattr(Parametros(), campo)}). Acrescente a linha na planilha para controlá-lo.")
             continue
         n, v = valores[chave]
-        if campo in ("coordenacao_ativa", "estocastico_ativo", "partida_escalonada"):
+        if campo in ("coordenacao_ativa", "estocastico_ativo", "partida_escalonada", "eclusa_pipeline_escada_dupla"):
             b = _sim_nao(v, "Parametros", n, chave, erros)
             if b is not None:
                 campos[campo] = b
