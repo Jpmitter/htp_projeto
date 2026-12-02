@@ -11,7 +11,7 @@ Uso:
     python exemplo_demanda_2025.py              # roda fevereiro/2025 (rápido) com comparação A/B
     python exemplo_demanda_2025.py --ano-todo   # roda fev–dez/2025 completo (2,04 Mt) com comparação A/B
     python exemplo_demanda_2025.py --ano-todo --replicacoes=10   # Monte Carlo completo
-    python exemplo_demanda_2025.py --sem-escalonar               # desliga o escalonamento inicial em t=0 (auditoria)
+    python exemplo_demanda_2025.py --escalonar                   # liga o escalonamento inicial em t=0 (padrão: nao)
 """
 import re
 import sys
@@ -37,17 +37,23 @@ def gerar_planilha_cenario_2025(
     grafo,
     meses: tuple[int, ...] | None = None,
     modo_despacho: str = "diario",
+    partida_escalonada: bool = False,
 ) -> None:
     """Cria a planilha completa do cenário base 2025 com as 3 empresas (17 comboios) e a aba Demanda preenchida."""
     criar_planilha_modelo(caminho_xlsx, grafo)
     wb = load_workbook(caminho_xlsx)
 
-    # 0. Define o modo de despacho padrão do Cenário Base 2025 (`diario` após C1)
+    # 0. Define os parâmetros operacionais padrão do Cenário Base 2025 (`diario`, sem escalonar e sem warm-up)
     ws_p = wb["Parametros"]
+    ajustes = {
+        "modo_despacho": modo_despacho,
+        "partida_escalonada": "sim" if partida_escalonada else "nao",
+        "aquecimento_dias": 0,
+    }
     for row in ws_p.iter_rows(min_row=2):
-        if row[0].value == "modo_despacho":
-            row[1].value = modo_despacho
-            break
+        chave = row[0].value
+        if chave in ajustes:
+            row[1].value = ajustes[chave]
 
     # 1. Modelos físicos em Embarcacoes (todas as capacidades reais da tabela)
     ws_e = wb["Embarcacoes"]
@@ -166,7 +172,9 @@ if __name__ == "__main__":
 
     ent_sem = carregar_entrada(xlsx, grafo)
     ent_com = carregar_entrada(xlsx, grafo)
-    if "--sem-escalonar" in sys.argv:
+    if "--escalonar" in sys.argv:
+        ent_sem.parametros.partida_escalonada = ent_com.parametros.partida_escalonada = True
+    elif "--sem-escalonar" in sys.argv:
         ent_sem.parametros.partida_escalonada = ent_com.parametros.partida_escalonada = False
     for a in sys.argv:   # --aquecimento-dias=N descarta os N primeiros dias dos KPIs (fila inicial de partida simultânea)
         if a.startswith("--aquecimento-dias="):

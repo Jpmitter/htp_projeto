@@ -45,9 +45,9 @@ MESES_ESTACIONARIO = tuple(range(2, 13))          # fev–dez (11 meses), igual 
 
 
 # ------------------------------------------------------------------------------------------ cenário estacionário
-def gerar_planilha_estacionaria(caminho_xlsx: str, grafo) -> dict:
+def gerar_planilha_estacionaria(caminho_xlsx: str, grafo, modo_despacho: str = "diario") -> dict:
     """Gera a planilha do cenário base 2025 e substitui a aba Demanda por volume mensal CONSTANTE (média 2025)."""
-    gerar_planilha_cenario_2025(caminho_xlsx, grafo)
+    gerar_planilha_cenario_2025(caminho_xlsx, grafo, modo_despacho=modo_despacho)
     dados = [x for x in ler_demanda_hidrovia_xlsx("Demanda/CARGA-HIDROVIA-TIETE-2025-jan-dez.xlsx")
              if x[0] in MESES_ESTACIONARIO]
     por_prod: dict[str, list[float]] = {}
@@ -221,7 +221,7 @@ def exportar(res: dict, meta: dict, pasta: Path) -> list[str]:
     ax3.set_ylabel("tempo de ciclo médio (h)")
     ax3.grid(alpha=0.3)
     ax3.legend(fontsize=7)
-    fig.suptitle("C9 — Método de Welch (cenário estacionário diagnóstico, "
+    fig.suptitle(f"C9 — Método de Welch (cenário estacionário diagnóstico, despacho={meta['modo_despacho']}, "
                  f"{meta['n_replicacoes']} replicações, sem descarte)")
     fig.tight_layout()
     fig.savefig(arq_png, dpi=150)
@@ -230,7 +230,8 @@ def exportar(res: dict, meta: dict, pasta: Path) -> list[str]:
 
 
 def imprimir(res: dict, meta: dict) -> None:
-    print(f"\n=== C9 — WELCH (estacionário, N={meta['n_replicacoes']}, tol=±{meta['tolerancia']:.0%}) ===")
+    print(f"\n=== C9 — WELCH (estacionário, despacho={meta['modo_despacho']}, "
+          f"N={meta['n_replicacoes']}, tol=±{meta['tolerancia']:.0%}) ===")
     print(f"Demanda estacionária: {meta['volume_total_t']:,.0f} t em {len(MESES_ESTACIONARIO)} meses "
           f"({', '.join(f'{p}={v:,.0f} t/mês' for p, v in meta['media_mensal_por_produto_t'].items())})")
     for rot, r in res.items():
@@ -248,12 +249,13 @@ def imprimir(res: dict, meta: dict) -> None:
 
 # ------------------------------------------------------------------------------------------ principal
 def rodar(n_rep: int = 10, janela: int | None = None, tol: float = 0.05, paralelo: bool = True,
-          pasta_saida: str = "saidas/etapa_2_welch", semente_inicial: int = 1, reanalisar: bool = False) -> dict:
+          pasta_saida: str = "saidas/etapa_2_welch", semente_inicial: int = 1, reanalisar: bool = False,
+          modo_despacho: str = "diario") -> dict:
     pasta = Path(pasta_saida)
     pasta.mkdir(parents=True, exist_ok=True)
     gpkg = _gpkg_mais_recente()
     xlsx = str(pasta / "entrada_estacionaria.xlsx")
-    info = gerar_planilha_estacionaria(xlsx, carregar_grafo(gpkg))
+    info = gerar_planilha_estacionaria(xlsx, carregar_grafo(gpkg), modo_despacho=modo_despacho)
     ent0 = carregar_entrada(xlsx, carregar_grafo(gpkg))
     n_frota = len(ent0.comboios)
     cache = pasta / "series_brutas.json"
@@ -289,6 +291,7 @@ def rodar(n_rep: int = 10, janela: int | None = None, tol: float = 0.05, paralel
         "n_replicacoes": len(series[True]), "semente_inicial": semente_inicial, "janela_w": res["sim"]["janela"],
         "periodo_viagens_por_mes": periodo, "tolerancia": tol,
         "n_comboios_frota": n_frota, "coordenacao_ativa": True, "estocastico_ativo": True, "aquecimento_aplicado_s": 0.0,
+        "modo_despacho": ent0.parametros.modo_despacho,
         "serie": "tempo de ciclo (h) da j-ésima viagem cheia concluída (parciais excluídas)",
         "demanda": "estacionária: média mensal 2025 por produto, fev–dez (volume constante por mês)",
         "granularidade_demanda": "mensal", **info,
@@ -304,4 +307,4 @@ if __name__ == "__main__":
     _j = _arg("janela", None)
     rodar(n_rep=int(_arg("replicacoes", 10)), janela=None if _j is None else int(_j), tol=float(_arg("tol", 0.05)),
           paralelo="--sequencial" not in sys.argv, pasta_saida=_arg("pasta-saida", "saidas/etapa_2_welch"),
-          reanalisar="--reanalisar" in sys.argv)
+          reanalisar="--reanalisar" in sys.argv, modo_despacho=_arg("modo-despacho", "diario"))

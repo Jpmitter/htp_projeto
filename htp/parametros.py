@@ -40,8 +40,8 @@ class Parametros:
     vel_min_nos: float = 2.0                   # Piso de velocidade ao desacelerar antes de uma zona crítica
     semente: int = 1                           # Semente de `Contexto.rng` (reprodutibilidade na análise estocástica)
     estocastico_ativo: bool = False            # Chave liga/desliga: False = determinístico (auditoria); True = sorteia distribuições
-    aquecimento_s: float = 0.0                 # Tempo de aquecimento (warm-up): eventos antes disso NÃO entram nos KPIs
-    partida_escalonada: bool = True            # Distribui a entrada inicial dos comboios em t = 0 ao longo de 1 ciclo na Demanda (False = todos juntos em t = 0 para auditoria)
+    aquecimento_s: float = 0.0                 # Tempo de aquecimento (warm-up): eventos antes disso NÃO entram nos KPIs (0 = sem descarte)
+    partida_escalonada: bool = False           # Padrão realista: False (todos disponíveis em t = 0); True opcionalmente distribui t = 0 em 1 ciclo
     modo_despacho: str = "mensal_lote"         # 'mensal_lote' | 'semanal' | 'diario' | 'estocastico_poisson' (C1)
     eclusa_fator_enchimento: float = 1.0       # Fator multiplicativo nominal sobre `Ecl_Tempo_Enchimento_min` do gpkg
     terminal_fator_vazao: float = 1.0          # Fator multiplicativo nominal sobre `vazao_t_h` dos terminais
