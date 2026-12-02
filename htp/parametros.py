@@ -18,6 +18,7 @@ OPCOES_ESCOPO_COORDENACAO = ("empresa", "global")
 OPCOES_NIVEL_INICIAL_ECLUSA = ("jusante", "montante")
 OPCOES_POLITICA_ZONA_CRITICA = ("vazio_descendo", "descendo_primeiro", "chegada")
 OPCOES_POLITICA_BERCO_TERMINAL = ("ordem", "mais_proximo")
+OPCOES_MODO_DESPACHO = ("mensal_lote", "semanal", "diario", "estocastico_poisson")
 
 
 @dataclass
@@ -41,6 +42,7 @@ class Parametros:
     estocastico_ativo: bool = False            # Chave liga/desliga: False = determinístico (auditoria); True = sorteia distribuições
     aquecimento_s: float = 0.0                 # Tempo de aquecimento (warm-up): eventos antes disso NÃO entram nos KPIs
     partida_escalonada: bool = True            # Distribui a entrada inicial dos comboios em t = 0 ao longo de 1 ciclo na Demanda (False = todos juntos em t = 0 para auditoria)
+    modo_despacho: str = "mensal_lote"         # 'mensal_lote' | 'semanal' | 'diario' | 'estocastico_poisson' (C1)
     eclusa_fator_enchimento: float = 1.0       # Fator multiplicativo nominal sobre `Ecl_Tempo_Enchimento_min` do gpkg
     terminal_fator_vazao: float = 1.0          # Fator multiplicativo nominal sobre `vazao_t_h` dos terminais
     custo_desmembramento_s: float = 0.0        # Penalidade no Dijkstra por arco que exige desmembrar (só desempata rotas)

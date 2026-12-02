@@ -181,6 +181,13 @@ def extrair_metricas_replicacao(kpis: dict) -> dict[str, float]:
     fila_est = fila_ecl + fila_trav
     fila_term = sum(d["espera_fila_total_s"] for d in terms) / 3600.0
     tempo_pe = sum(d.get("tempo_espera_pe_s", 0.0) for d in ests) / 3600.0
+    fila_tot = fila_est + fila_term
+    pcts_fila_term_ciclo = [
+        (float(v.get("fila_terminal_origem_s", 0.0)) + float(v.get("fila_terminal_destino_s", 0.0))) / float(v["tempo_ciclo_s"])
+        for v in viagens if float(v.get("tempo_ciclo_s", 0.0)) > 0
+    ]
+    pct_ciclo_fila_term = (sum(pcts_fila_term_ciclo) / len(pcts_fila_term_ciclo)) if pcts_fila_term_ciclo else 0.0
+    pct_fila_tot_term = (fila_term / fila_tot) if fila_tot > 0 else 0.0
     n_ecl = float(coord["total_eclusagens"])
     n_ecl_v = float(coord["total_eclusagens_vazias"])
 
@@ -222,7 +229,9 @@ def extrair_metricas_replicacao(kpis: dict) -> dict[str, float]:
         "fila_travessias_h": float(fila_trav),
         "fila_estruturas_h": float(fila_est),
         "fila_terminais_h": float(fila_term),
-        "fila_total_h": float(fila_est + fila_term),
+        "fila_total_h": float(fila_tot),
+        "pct_ciclo_fila_terminais": float(pct_ciclo_fila_term),
+        "pct_fila_total_nos_terminais": float(pct_fila_tot_term),
         "tempo_espera_pe_total_h": float(tempo_pe),
         "passagens_zonas": float(sum(z["passagens"] for z in zonas)),
         "tempo_dentro_zonas_h": float(sum(z["tempo_dentro_total_s"] for z in zonas) / 3600.0),
@@ -440,6 +449,7 @@ def _metadados_rodada(entrada: "Entrada", n_replicacoes: int, s0: int, sementes:
         "aquecimento_dias": p.aquecimento_s / 86400.0,
         "aquecimento_extra_dias": (aquecimento_extra_s / 86400.0) if aquecimento_extra_s else 0.0,
         "partida_escalonada": bool(p.partida_escalonada),
+        "modo_despacho": p.modo_despacho,
         "until_dias": (until_s / 86400.0) if until_s else None,
         "bissexto": bissexto,
         "n_comboios_frota": len(entrada.comboios),

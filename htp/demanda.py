@@ -17,6 +17,7 @@ Regras operacionais definidas com o usuário:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import random
 import unicodedata
 from typing import TYPE_CHECKING, Optional
 
@@ -25,7 +26,10 @@ import simpy
 
 from .frota import Comboio
 from .modelos import TipoSegmento
+from .parametros import OPCOES_MODO_DESPACHO
 from .terminal import GeometriaTerminal
+
+LOTE_POISSON_PADRAO_T = 6000.0
 
 if TYPE_CHECKING:
     from .simulacao import Contexto
@@ -84,6 +88,74 @@ class _LoteDemanda:
     entregue_t: float = 0.0
     viagens_cheias: int = 0
     viagens_parciais: int = 0
+    estoque_disponivel_t: float = 0.0
+    parcelas_pendentes: list[tuple[float, float]] = field(default_factory=list)
+
+
+def _gerar_parcelas_lote(
+    item: ItemDemanda,
+    mes_inicial: int,
+    bissexto: bool,
+    modo_despacho: str,
+    rng_dem: random.Random,
+    lote_poisson_t: float = LOTE_POISSON_PADRAO_T,
+) -> list[tuple[float, float]]:
+    """Gera a lista ordenada `(t_chegada_s, volume_parcela_t)` de um `ItemDemanda` conforme `modo_despacho`.
+
+    Garante conservação exata da massa mensal (`sum(v) == item.volume_t`) nos 4 modos:
+    - `mensal_lote`: 1 única parcela integral às 00:00 do dia 1º do mês;
+    - `semanal`: 4 parcelas semanais nos dias 0, 7, 14 e 21 do mês (pesos proporcionais aos dias: 7, 7, 7, dias-21);
+    - `diario`: `dias` parcelas diárias às 00:00 de cada dia do mês (fechando resíduo no último dia);
+    - `estocastico_poisson`: chegadas de lotes (`lote_poisson_t`, padrão 6.000 t) via estatísticas de ordem de um
+      processo de Poisson homogêneo na taxa média mensal, com eventual resíduo fechado no último dia do mês.
+    """
+    vol = float(item.volume_t)
+    t_ini = segundos_inicio_mes(item.mes, mes_inicial, bissexto)
+    dias = dias_do_mes(item.mes, bissexto)
+    if modo_despacho == "mensal_lote":
+        return [(t_ini, vol)]
+
+    if modo_despacho == "semanal":
+        pesos = (7, 7, 7, dias - 21)
+        offsets_d = (0, 7, 14, 21)
+        parcelas: list[tuple[float, float]] = []
+        acum = 0.0
+        for idx, (off, p) in enumerate(zip(offsets_d, pesos)):
+            if idx < 3:
+                parte = round(vol * (p / dias), 6)
+                acum += parte
+            else:
+                parte = max(0.0, vol - acum)
+            if parte > 0.0:
+                parcelas.append((t_ini + off * 86400.0, parte))
+        return parcelas or [(t_ini, vol)]
+
+    if modo_despacho == "diario":
+        parcelas = []
+        acum = 0.0
+        for d in range(dias):
+            if d < dias - 1:
+                parte = round(vol / dias, 6)
+                acum += parte
+            else:
+                parte = max(0.0, vol - acum)
+            if parte > 0.0:
+                parcelas.append((t_ini + d * 86400.0, parte))
+        return parcelas or [(t_ini, vol)]
+
+    if modo_despacho == "estocastico_poisson":
+        t_fim = t_ini + dias * 86400.0
+        n_cheios = int(vol // lote_poisson_t)
+        residuo = max(0.0, vol - n_cheios * lote_poisson_t)
+        ts = sorted(rng_dem.uniform(t_ini, t_fim) for _ in range(n_cheios))
+        parcelas = [(t, lote_poisson_t) for t in ts]
+        if residuo > 1e-6:
+            t_res = max(ts[-1], t_ini + (dias - 1) * 86400.0) if ts else rng_dem.uniform(t_ini, t_fim)
+            parcelas.append((t_res, residuo))
+        parcelas.sort(key=lambda x: x[0])
+        return parcelas or [(t_ini, vol)]
+
+    raise ValueError(f"modo_despacho inválido: {modo_despacho!r} (esperado um de {OPCOES_MODO_DESPACHO})")
 
 
 # ------------------------------------------------------------------------------------------ importador dos arquivos oficiais
@@ -165,27 +237,60 @@ def montar_linhas_demanda_por_tonelagem(
 
 # ------------------------------------------------------------------------------------------ despachante em fluxo contínuo
 class DespachanteDemanda:
-    """Controla a liberação mensal de demanda e o despacho de viagens cíclicas em fluxo contínuo."""
+    """Controla a liberação de demanda (`mensal_lote`, `semanal`, `diario`, `estocastico_poisson`) e o despacho contínuo."""
 
-    def __init__(self, env: simpy.Environment, demandas: list[ItemDemanda], bissexto: bool = False):
+    def __init__(
+        self,
+        env: simpy.Environment,
+        demandas: list[ItemDemanda],
+        bissexto: bool = False,
+        modo_despacho: str = "mensal_lote",
+        semente: int = 1,
+        lote_poisson_t: float = LOTE_POISSON_PADRAO_T,
+    ):
+        if modo_despacho not in OPCOES_MODO_DESPACHO:
+            raise ValueError(f"modo_despacho inválido: {modo_despacho!r} (opções: {OPCOES_MODO_DESPACHO})")
         self.env = env
         self.bissexto = bissexto
+        self.modo_despacho = modo_despacho
+        self.semente = int(semente)
+        # Sub-gerador dedicado (isolado de `ctx.rng` para preservar Números Aleatórios Comuns — CRN)
+        rng_dem = random.Random((self.semente * 1_000_003) + 17)
         ativos = [d for d in demandas if d.volume_t > 0]
         self.mes_inicial = min((d.mes for d in ativos), default=1)
         self.mes_final = max((d.mes for d in ativos), default=self.mes_inicial)
         self.horizonte_nominal_s = duracao_horizonte_meses_s(self.mes_inicial, self.mes_final, bissexto)
-        self.lotes: list[_LoteDemanda] = [
-            _LoteDemanda(item=d, t_liberacao_s=segundos_inicio_mes(d.mes, self.mes_inicial, bissexto), saldo_t=d.volume_t)
-            for d in sorted(ativos, key=lambda x: (x.mes, x.empresa or "", x.produto))
-        ]
+        self.lotes: list[_LoteDemanda] = []
+        instantes_futuros: set[float] = set()
+        for d in sorted(ativos, key=lambda x: (x.mes, x.empresa or "", x.produto)):
+            t0_mes = segundos_inicio_mes(d.mes, self.mes_inicial, bissexto)
+            parcelas = _gerar_parcelas_lote(d, self.mes_inicial, bissexto, modo_despacho, rng_dem, lote_poisson_t)
+            est_ini = sum(v for t_p, v in parcelas if t_p <= 1e-9)
+            pend = [(t_p, v) for t_p, v in parcelas if t_p > 1e-9]
+            for t_p, _ in pend:
+                instantes_futuros.add(t_p)
+            self.lotes.append(_LoteDemanda(
+                item=d, t_liberacao_s=t0_mes, saldo_t=d.volume_t,
+                estoque_disponivel_t=est_ini, parcelas_pendentes=pend,
+            ))
         self._esperando: list[simpy.Event] = []
         self._seq_viagem = 0
-        # Agenda notificações automáticas na virada de cada mês futuro para acordar comboios ociosos
-        for t_mes in sorted({l.t_liberacao_s for l in self.lotes if l.t_liberacao_s > 0}):
-            env.process(self._agendar_mes(t_mes))
+        # Agenda notificações automáticas em cada chegada futura de parcela para acordar comboios ociosos
+        for t_ev in sorted(instantes_futuros):
+            env.process(self._agendar_parcela(t_ev))
 
-    def _agendar_mes(self, t_mes: float):
-        yield self.env.timeout(t_mes)
+    def _liberar_ate(self, agora: float) -> None:
+        """Transfere para `estoque_disponivel_t` todas as parcelas cujo horário `t_p <= agora` já chegou."""
+        for l in self.lotes:
+            while l.parcelas_pendentes and l.parcelas_pendentes[0][0] <= agora + 1e-9:
+                _, v = l.parcelas_pendentes.pop(0)
+                l.estoque_disponivel_t += v
+
+    def _agendar_parcela(self, t_ev: float):
+        atraso = max(0.0, t_ev - self.env.now)
+        if atraso > 0.0:
+            yield self.env.timeout(atraso)
+        self._liberar_ate(self.env.now)
         self._notificar()
 
     def _notificar(self) -> None:
@@ -203,25 +308,37 @@ class DespachanteDemanda:
         return lote.item.empresa is None or lote.item.empresa == comboio.empresa
 
     def ha_demanda_futura(self, comboio: Comboio) -> bool:
-        """True se ainda existe algum saldo pendente (atual ou futuro) compatível com `comboio`."""
+        """True se ainda existe algum saldo pendente (em estoque ou a chegar) compatível com `comboio`."""
         return any(l.saldo_t > 1e-6 and self._compativel(l, comboio) for l in self.lotes)
 
     def reservar_lote(self, comboio: Comboio) -> Optional[tuple[_LoteDemanda, float, str, bool]]:
-        """Reserva até `comboio.capacidade_t` do lote mais antigo já liberado compatível com `comboio`.
+        """Reserva até `comboio.capacidade_t` do lote mais antigo elegível compatível com `comboio`.
 
-        Devolve `(lote, carga_t, viagem_id, parcial)` ou `None` se não há lote liberado agora.
+        Regra de liberação (C1):
+        - Libera viagem CHEIA (`carga_t = cap`) assim que `estoque_disponivel_t >= cap`;
+        - Libera viagem PARCIAL residual (`0 < estoque_disponivel_t < cap`) apenas quando todas as parcelas
+          daquele item mensal já chegaram ao terminal (`len(l.parcelas_pendentes) == 0`).
         """
         agora = self.env.now
-        candidatos = [l for l in self.lotes
-                      if l.saldo_t > 1e-6 and l.t_liberacao_s <= agora + 1e-9 and self._compativel(l, comboio)]
+        self._liberar_ate(agora)
+        cap = comboio.capacidade_t
+        candidatos = [
+            l for l in self.lotes
+            if self._compativel(l, comboio)
+            and (
+                l.estoque_disponivel_t >= cap - 1e-6
+                or (not l.parcelas_pendentes and l.estoque_disponivel_t > 1e-6)
+            )
+        ]
         if not candidatos:
             return None
         # Prioriza o mês mais antigo ainda em aberto (FIFO mensal), mantendo o mesmo produto até esgotá-lo
         lote = candidatos[0]
-        cap = comboio.capacidade_t
-        carga_t = min(cap, lote.saldo_t)
+        carga_t = min(cap, lote.estoque_disponivel_t)
         parcial = carga_t < cap - 1e-6
-        lote.saldo_t = max(0.0, lote.saldo_t - carga_t)
+        lote.estoque_disponivel_t = max(0.0, lote.estoque_disponivel_t - carga_t)
+        pend_t = sum(v for _, v in lote.parcelas_pendentes)
+        lote.saldo_t = max(0.0, lote.estoque_disponivel_t + pend_t)
         if parcial:
             lote.viagens_parciais += 1
         else:
@@ -253,6 +370,7 @@ class DespachanteDemanda:
                 d["viagens_cheias"] += l.viagens_cheias
                 d["viagens_parciais"] += l.viagens_parciais
         return {
+            "modo_despacho": self.modo_despacho,
             "mes_inicial": self.mes_inicial,
             "mes_final": self.mes_final,
             "horizonte_nominal_s": self.horizonte_nominal_s,

@@ -1291,7 +1291,8 @@ def rodar_entrada(grafo: Grafo, entrada, coordenacao: Optional[bool] = None,
                   amostrador: Optional[Callable[[float, str, random.Random], float]] = None,
                   until_s: Optional[float] = None, bissexto: bool = False,
                   estocastico: Optional[bool] = None,
-                  partida_escalonada: Optional[bool] = None) -> Contexto:
+                  partida_escalonada: Optional[bool] = None,
+                  modo_despacho: Optional[str] = None) -> Contexto:
     """Roda a simulação definida em uma `Entrada` (lida da planilha `.xlsx`).
 
     - Se `entrada.demanda` tiver linhas preenchidas, roda no modo **Demanda mensal em fluxo contínuo**
@@ -1311,6 +1312,8 @@ def rodar_entrada(grafo: Grafo, entrada, coordenacao: Optional[bool] = None,
         params.estocastico_ativo = estocastico
     if partida_escalonada is not None:
         params.partida_escalonada = partida_escalonada
+    if modo_despacho is not None:
+        params.modo_despacho = modo_despacho
     perfil_est = getattr(entrada, "estocastico", None) if params.estocastico_ativo else None
     g = entrada.aplicar_no_grafo(grafo)
     ctx = criar_contexto(g, params, config_eclusas=entrada.eclusas, config_terminais=entrada.terminais,
@@ -1318,7 +1321,8 @@ def rodar_entrada(grafo: Grafo, entrada, coordenacao: Optional[bool] = None,
     ctx.until_s = until_s
     if getattr(entrada, "demanda", None):
         from .demanda import DespachanteDemanda, calcular_atrasos_iniciais_s, executar_ciclo_demanda
-        desp = DespachanteDemanda(ctx.env, entrada.demanda, bissexto=bissexto)
+        desp = DespachanteDemanda(ctx.env, entrada.demanda, bissexto=bissexto,
+                                  modo_despacho=params.modo_despacho, semente=params.semente)
         ctx.despachante = desp
         atrasos = calcular_atrasos_iniciais_s(ctx, entrada.comboios, desp) if params.partida_escalonada else {}
         for comboio in entrada.comboios.values():

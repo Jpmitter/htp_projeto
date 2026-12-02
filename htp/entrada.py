@@ -49,9 +49,10 @@ from .frota_padrao import (CHATA_BOCA_M, CHATA_CALADO_VAZIA_M, CHATA_CAPACIDADE_
                            CALADO_CARREGADA_PADRAO_M, EMPURRADOR_BOCA_M, EMPURRADOR_CALADO_M, EMPURRADOR_COMP_M)
 from .limites import LimitesArco
 from .modelos import Dimensoes, TipoSegmento
-from .parametros import (KMH_PARA_NOS, OPCOES_ESCOPO_COORDENACAO, OPCOES_NIVEL_INICIAL_ECLUSA,
-                         OPCOES_POLITICA_BERCO_TERMINAL, OPCOES_POLITICA_ECLUSA, OPCOES_POLITICA_TERMINAL,
-                         OPCOES_POLITICA_TRAVESSIA, OPCOES_POLITICA_ZONA_CRITICA, Parametros)
+from .parametros import (KMH_PARA_NOS, OPCOES_ESCOPO_COORDENACAO, OPCOES_MODO_DESPACHO,
+                         OPCOES_NIVEL_INICIAL_ECLUSA, OPCOES_POLITICA_BERCO_TERMINAL, OPCOES_POLITICA_ECLUSA,
+                         OPCOES_POLITICA_TERMINAL, OPCOES_POLITICA_TRAVESSIA, OPCOES_POLITICA_ZONA_CRITICA,
+                         Parametros)
 from .terminal import ConfigTerminal, config_terminais_padrao
 
 
@@ -89,6 +90,7 @@ CAMPOS = [
     ("terminal_fator_vazao", "terminal_fator_vazao", 1.0, "fator", "Fator sobre a vazao_t_h dos terminais (usado quando o terminal não define distribuição própria)"),
     ("aquecimento_dias", "aquecimento_s", 86400.0, "dias", "Tempo de aquecimento (warm-up): eventos antes disso (fila inicial de partida simultânea) são excluídos dos KPIs; 0 = sem descarte"),
     ("partida_escalonada", "partida_escalonada", 1.0, "sim/nao", "Escalona a partida inicial dos comboios em t=0 ao longo de 1 ciclo na Demanda (evita fila artificial de criação simultânea; nao = todos em t=0)"),
+    ("modo_despacho", "modo_despacho", 1.0, "opcao", "Modo de liberação da demanda mensal: mensal_lote | semanal | diario | estocastico_poisson"),
     ("coordenacao_ativa", "coordenacao_ativa", 1.0, "sim/nao", "Roda a coordenação de troca de chatas (etapa 8)"),
     ("escopo_coordenacao", "escopo_coordenacao", 1.0, "opcao", "Quem pode trocar chatas na coordenação: empresa (só mesma empresa) | global (qualquer empresa)"),
     ("politica_eclusa", "politica_eclusa", 1.0, "opcao", "Ordem de atendimento na fila de eclusas: fifo | mesmo_nivel | vazio_descendo | descendo_primeiro"),
@@ -108,6 +110,7 @@ OPCOES_PARAM = {
     "eclusa_nivel_inicial": OPCOES_NIVEL_INICIAL_ECLUSA,
     "politica_zona_critica": OPCOES_POLITICA_ZONA_CRITICA,
     "politica_berco_terminal": OPCOES_POLITICA_BERCO_TERMINAL,
+    "modo_despacho": OPCOES_MODO_DESPACHO,
 }
 
 # Parâmetros que aceitam amostragem estocástica na aba `Parametros` e seus placeholders triangulares (min, max).
