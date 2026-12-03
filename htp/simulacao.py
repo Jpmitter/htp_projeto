@@ -1149,7 +1149,8 @@ def operar_terminal(env: simpy.Environment, comboio: Comboio, seg: Segmento, ctx
         else:
             ton = comboio.descarregar_chata(chata)
         vazao_ef = (ctx.estocastico.amostrar_vazao_terminal_t_h(term.id, term.config.vazao_t_h, p, ctx.rng)
-                    if ctx.estocastico is not None else term.config.vazao_t_h)
+                    if ctx.estocastico is not None
+                    else max(0.01, term.config.vazao_t_h * max(0.01, float(p.terminal_fator_vazao))))
         dur_op = ctx.t((ton / vazao_ef) * 3600.0, "terminal_operacao")
         ctx.log.registrar(env.now, comboio, "operacao_barcaca", term.id, operacao=operacao, barcaca=chata.id,
                           berco=berco, tonelagem_t=ton, tonelagem_comboio_t=comboio.tonelagem_t,

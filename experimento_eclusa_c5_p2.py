@@ -24,9 +24,8 @@ import matplotlib.pyplot as plt
 import pandas as pd
 
 from exemplo_demanda_2025 import _gpkg_mais_recente, gerar_planilha_cenario_2025
-from experimento_despacho_c1 import _t_pareado_pvalor, aplicar_holm_bonferroni
 from htp import carregar_entrada, carregar_grafo, rodar_replicacoes
-from htp.estocastico import resumo_estatistico
+from htp.estocastico import aplicar_holm_bonferroni, resumo_estatistico, t_pareado_pvalor as _t_pareado_pvalor
 
 CENARIOS = (
     ("base", "Base (1,0x, monolítica)", False, 1.0),

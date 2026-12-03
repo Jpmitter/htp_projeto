@@ -18,9 +18,11 @@ from htp.frota_padrao import (CALADO_CARREGADA_PADRAO_M, CHATA_BOCA_M, CHATA_CAL
                               EMPURRADOR_BOCA_M, EMPURRADOR_CALADO_M, EMPURRADOR_COMP_M)
 
 if __name__ == "__main__":
+    from pathlib import Path
     coord = "--sem-coord" not in sys.argv
     grafo = carregar_grafo(_gpkg_mais_recente())
-    xlsx = "dados/entrada_dois_comboios.xlsx"
+    Path("saidas").mkdir(exist_ok=True)
+    xlsx = "saidas/entrada_dois_comboios.xlsx"
     criar_planilha_modelo(xlsx, grafo)
     wb = load_workbook(xlsx)
     ws = wb["Embarcacoes"]

@@ -19,7 +19,7 @@ def _nos_terminal(grafo, trecho_do_nome):
 @pytest.fixture(scope="module")
 def pares(grafo):
     ss, pe = _nos_terminal(grafo, "Sao Simao"), _nos_terminal(grafo, "Pederneiras")
-    assert len(ss) == 2 and len(pe) == 1          # Torque Pederneiras e terminais inoperantes no gpkg v11
+    assert len(ss) == 1 and len(pe) == 1          # Apenas terminais LDC operantes em São Simão (EST74) e Pederneiras (EST17)
     return list(itertools.product(ss, pe))
 
 

@@ -34,9 +34,8 @@ import pandas as pd
 from openpyxl import load_workbook
 
 from exemplo_demanda_2025 import _gpkg_mais_recente, gerar_planilha_cenario_2025
-from experimento_despacho_c1 import _t_pareado_pvalor, aplicar_holm_bonferroni
 from htp import carregar_entrada, carregar_grafo, rodar_replicacoes
-from htp.estocastico import resumo_estatistico
+from htp.estocastico import aplicar_holm_bonferroni, resumo_estatistico, t_pareado_pvalor as _t_pareado_pvalor
 
 DIAS_ANO_OPERACAO = 334.0                      # 01/fev → 31/dez
 FROTAS_PADRAO = tuple(range(10, 21))
@@ -265,7 +264,8 @@ def rodar(n_rep: int = 10, frotas: tuple[int, ...] = FROTAS_PADRAO, semente_inic
 
 if __name__ == "__main__":
     _arg = lambda k, d: next((a.split("=", 1)[1] for a in sys.argv if a.startswith(f"--{k}=")), d)
-    rodar(n_rep=int(_arg("replicacoes", 10)), semente_inicial=int(_arg("semente", 1)),
+    _est = "--deterministico" not in sys.argv
+    rodar(n_rep=int(_arg("replicacoes", 10 if _est else 1)), semente_inicial=int(_arg("semente", 1)),
           frotas=tuple(int(x) for x in str(_arg("frotas", ",".join(map(str, FROTAS_PADRAO)))).split(",")),
-          estocastico="--deterministico" not in sys.argv, paralelo="--sequencial" not in sys.argv,
+          estocastico=_est, paralelo="--sequencial" not in sys.argv,
           pasta_saida=_arg("pasta-saida", "saidas/etapa_3_c4"))

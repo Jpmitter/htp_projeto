@@ -13,8 +13,9 @@ from .entrada import (Entrada, ErroEntrada, Viagem, carregar_entrada, criar_plan
 from .eclusa import (ConfigEclusa, Eclusa, GeometriaEclusa, PoliticaDescendoPrimeiro, PoliticaEclusagem,
                      PoliticaFIFO, PoliticaMesmoNivel, PoliticaVazioDescendo, config_eclusas_padrao,
                      criar_politica_fila)
-from .estocastico import (Distribuicao, PerfilEstocastico, comparar_ab_replicacoes, exportar_replicacoes_xlsx,
-                          replicacoes_para_dataframes, resumo_estatistico, rodar_replicacoes)
+from .estocastico import (Distribuicao, PerfilEstocastico, aplicar_holm_bonferroni, comparar_ab_replicacoes,
+                          exportar_replicacoes_xlsx, replicacoes_para_dataframes, resumo_estatistico,
+                          rodar_replicacoes, t_pareado_pvalor)
 from .frota import Chata, Comboio, Empurrador, distribuir_carga
 from .frota_padrao import comboio_padrao
 from .kpis import (calcular_kpis, comparar_ab, exportar_kpis_csv, exportar_kpis_xlsx,
@@ -45,5 +46,5 @@ __all__ = ["carregar_grafo", "Grafo", "ErroGrafo", "validar", "RelatorioValidaca
            "ErroEntrada", "Viagem", "carregar_entrada", "criar_planilha_modelo", "preencher_aba_demanda",
            "DespachanteDemanda", "ItemDemanda", "calcular_atrasos_iniciais_s", "executar_ciclo_demanda", "ler_demanda_hidrovia_xlsx",
            "montar_linhas_demanda_por_tonelagem", "distribuir_carga", "preencher_distribuicoes_padrao",
-           "Distribuicao", "PerfilEstocastico", "resumo_estatistico", "rodar_replicacoes",
-           "comparar_ab_replicacoes", "replicacoes_para_dataframes", "exportar_replicacoes_xlsx"]
+           "Distribuicao", "PerfilEstocastico", "resumo_estatistico", "t_pareado_pvalor", "aplicar_holm_bonferroni",
+           "rodar_replicacoes", "comparar_ab_replicacoes", "replicacoes_para_dataframes", "exportar_replicacoes_xlsx"]

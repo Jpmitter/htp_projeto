@@ -96,8 +96,8 @@ def test_calado_nulo_nas_pontes_ficou_none(grafo):
 def test_estado_vazio_so_nas_pontes_e_inoperantes(grafo):
     vazios = [n for n in grafo.nos.values() if n.estado is None]
     assert len(vazios) == 8 and {n.estrutura_id for n in vazios} == {"EST77", "EST78"}
-    # 30 nós Inoperante na v7 original; reclassificações posteriores no gpkg v11 elevaram para 77
-    assert sum(n.estado == "Inoperante" for n in grafo.nos.values()) == 77
+    # 30 nós Inoperante na v7 original; reclassificações no gpkg v11 (apenas LDC operante em São Simão e Pederneiras) elevaram para 81
+    assert sum(n.estado == "Inoperante" for n in grafo.nos.values()) == 81
     assert grafo.nos["PCM23"].estado == "Operante" and grafo.nos["PCJ23"].estado == "Operante"
 
 

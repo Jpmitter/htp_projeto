@@ -162,6 +162,42 @@ def resumo_estatistico(valores: list[float]) -> dict:
     }
 
 
+def t_pareado_pvalor(difs: list[float]) -> tuple[float, float]:
+    """Estatística t pareada bilateral e p-valor exato (via scipy.stats.t ou aproximação de Cornfield-Tukey)."""
+    n = len(difs)
+    if n < 2:
+        return 0.0, 1.0
+    media = sum(difs) / n
+    var = sum((x - media) ** 2 for x in difs) / (n - 1)
+    if var <= 1e-18:
+        return (math.copysign(float("inf"), media) if abs(media) > 1e-12 else 0.0), (0.0 if abs(media) > 1e-12 else 1.0)
+    se = math.sqrt(var / n)
+    t_stat = media / se
+    try:
+        from scipy.stats import t as student_t
+        pval = float(2.0 * student_t.sf(abs(t_stat), df=n - 1))
+    except ImportError:
+        gl = n - 1
+        z = abs(t_stat) * (1.0 - 1.0 / (4.0 * gl)) / math.sqrt(1.0 + (t_stat ** 2) / (2.0 * gl))
+        pval = float(math.erfc(z / math.sqrt(2.0)))
+    return float(t_stat), min(1.0, max(0.0, pval))
+
+
+def aplicar_holm_bonferroni(pvalores: list[float]) -> list[float]:
+    """Ajusta uma família de p-valores pelo procedimento sequencial de Holm-Bonferroni."""
+    m = len(pvalores)
+    if m == 0:
+        return []
+    ordem = sorted(range(m), key=lambda i: pvalores[i])
+    ajustados = [0.0] * m
+    acum_max = 0.0
+    for pos, idx in enumerate(ordem):
+        p_adj = min(1.0, pvalores[idx] * (m - pos))
+        acum_max = max(acum_max, p_adj)
+        ajustados[idx] = acum_max
+    return ajustados
+
+
 def extrair_metricas_replicacao(kpis: dict) -> dict[str, float]:
     """Extrai o dicionário plano de TODAS as métricas escalares globais de uma replicação a partir de `ctx.kpis()`."""
     g = kpis["geral"]

@@ -51,7 +51,7 @@ def _ciclo_eclusa_s(ctx: "Contexto", sid: str, geo: GeometriaEclusa) -> float:
     if cfg is None:
         return 0.0
     p = ctx.params
-    return cfg.tempo_enchimento_s + geo.n_camaras * (
+    return cfg.tempo_enchimento_s * max(0.0, float(p.eclusa_fator_enchimento)) + geo.n_camaras * (
         p.eclusa_portao_montante_s + p.eclusa_portao_jusante_s
         + p.eclusa_amarracao_montante_s + p.eclusa_amarracao_jusante_s
     )
@@ -112,8 +112,8 @@ def tempo_estrutural_segmento_s(ctx: "Contexto", comboio: Comboio, seg: Segmento
         return tempo_de_percurso_s(ctx, comboio, list(seg.nos), False)
     geo = ctx.terminais[sid].geo if sid in ctx.terminais else GeometriaTerminal(ctx.grafo, sid)
     cfg = ctx.config_terminais.get(sid)
-    vazao = cfg.vazao_t_h if cfg else 500.0
     p = ctx.params
+    vazao = max(0.01, (cfg.vazao_t_h if cfg else 500.0) * max(0.01, float(p.terminal_fator_vazao)))
     no_esp, berco = geo.esperas[0], geo.bercos[0]
     partindo = seg.nos[0] == geo.terminal
     n_b = len(comboio.chatas())

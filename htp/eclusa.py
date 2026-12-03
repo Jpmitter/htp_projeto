@@ -25,7 +25,6 @@ import simpy
 
 from .carregador import Grafo
 from .frota import Comboio
-from .parametros import Parametros
 
 if TYPE_CHECKING:
     from .simulacao import Contexto
@@ -419,7 +418,8 @@ class Eclusa(EstruturaComFila):
         p = ctx.params
         self.config = config
         # por câmara física: 5+5 (portões) + 2+2 (amarrações); o enchimento já é da estrutura inteira
-        self.ciclo_s = config.tempo_enchimento_s + geo.n_camaras * (
+        fator_ench = max(0.0, float(p.eclusa_fator_enchimento))
+        self.ciclo_s = config.tempo_enchimento_s * fator_ench + geo.n_camaras * (
             p.eclusa_portao_montante_s + p.eclusa_portao_jusante_s
             + p.eclusa_amarracao_montante_s + p.eclusa_amarracao_jusante_s)
         self.nivel = config.nivel_inicial
@@ -448,7 +448,8 @@ class Eclusa(EstruturaComFila):
             return
         base = (self.ctx.estocastico.amostrar_reposicionamento_s(self.config.reposicionamento_s,
                                                                  self.ctx.params, self.ctx.rng)
-                if self.ctx.estocastico is not None else self.config.reposicionamento_s)
+                if self.ctx.estocastico is not None
+                else self.config.reposicionamento_s * max(0.0, float(self.ctx.params.eclusa_fator_enchimento)))
         dur = self.ctx.t(base, "eclusa_reposicionamento")
         self.ctx.log.registrar(self.env.now, comboio, "inicio_reposicionamento", self.id, de=self.nivel, para=lado,
                                duracao_s=dur)

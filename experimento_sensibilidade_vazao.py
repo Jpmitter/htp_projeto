@@ -532,16 +532,22 @@ if __name__ == "__main__":
     ano_todo_cli = "--fev" not in sys.argv
     paralelo_cli = "--sequencial" not in sys.argv
     estocastico_cli = "--deterministico" not in sys.argv
-    n_rep_cli = next((int(a.split("=", 1)[1]) for a in sys.argv if a.startswith("--replicacoes=")), 10)
+    n_rep_cli = next((int(a.split("=", 1)[1]) for a in sys.argv if a.startswith("--replicacoes=")),
+                     10 if estocastico_cli else 1)
+    pasta_cli = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--pasta-saida=")), None)
     vazoes_cli = next(
         (tuple(float(x) for x in a.split("=", 1)[1].split(",") if x.strip())
          for a in sys.argv if a.startswith("--vazoes=")),
         VAZOES_PADRAO,
     )
+    arq_xlsx_cli = str(Path(pasta_cli) / "sensibilidade_vazao_2025.xlsx") if pasta_cli else None
+    pasta_graf_cli = str(Path(pasta_cli) / "graficos") if pasta_cli else None
     rodar_experimento_sensibilidade(
         vazoes=vazoes_cli,
         n_replicacoes=n_rep_cli,
         ano_todo=ano_todo_cli,
         estocastico=estocastico_cli,
         paralelo=paralelo_cli,
+        caminho_xlsx_saida=arq_xlsx_cli,
+        pasta_graficos=pasta_graf_cli,
     )

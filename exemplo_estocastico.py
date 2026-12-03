@@ -25,7 +25,8 @@ def _gpkg_mais_recente(pasta="dados") -> str:
 
 if __name__ == "__main__":
     grafo = carregar_grafo(_gpkg_mais_recente())
-    xlsx = "dados/entrada_estocastico_exemplo.xlsx"
+    Path("saidas").mkdir(exist_ok=True)
+    xlsx = "saidas/entrada_estocastico_exemplo.xlsx"
     criar_planilha_modelo(xlsx, grafo, incluir_distribuicoes=True)
     wb = load_workbook(xlsx)
     ws_e = wb["Embarcacoes"]

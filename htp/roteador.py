@@ -16,7 +16,6 @@ import networkx as nx
 
 from .carregador import Grafo
 from .frota import Comboio
-from .limites import construir_limites
 from .modelos import TipoSegmento
 from .parametros import Parametros
 from .rota import Rota, segmentar

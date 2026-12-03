@@ -16,7 +16,6 @@ Uso:
 from __future__ import annotations
 
 from concurrent.futures import ProcessPoolExecutor, as_completed
-import math
 import os
 from pathlib import Path
 import sys
@@ -29,8 +28,10 @@ import pandas as pd
 
 from exemplo_demanda_2025 import _gpkg_mais_recente, gerar_planilha_cenario_2025
 from htp import carregar_entrada, carregar_grafo, comparar_ab_replicacoes
-from htp.estocastico import resumo_estatistico
+from htp.estocastico import aplicar_holm_bonferroni, resumo_estatistico, t_pareado_pvalor
 from htp.parametros import OPCOES_MODO_DESPACHO
+
+_t_pareado_pvalor = t_pareado_pvalor
 
 ROTULOS_MODO = {
     "mensal_lote": "Mensal em lote",
@@ -38,44 +39,6 @@ ROTULOS_MODO = {
     "diario": "Diário",
     "estocastico_poisson": "Poisson",
 }
-
-
-# ------------------------------------------------------------------------------------------ estatística pareada + Holm-Bonferroni
-def _t_pareado_pvalor(difs: list[float]) -> tuple[float, float]:
-    """Estatística t pareada bilateral e p-valor exato (via distribuição t de Student em scipy ou aproximação precisa)."""
-    n = len(difs)
-    if n < 2:
-        return 0.0, 1.0
-    media = sum(difs) / n
-    var = sum((x - media) ** 2 for x in difs) / (n - 1)
-    if var <= 1e-18:
-        return (math.copysign(float("inf"), media) if abs(media) > 1e-12 else 0.0), (0.0 if abs(media) > 1e-12 else 1.0)
-    se = math.sqrt(var / n)
-    t_stat = media / se
-    try:
-        from scipy.stats import t as student_t
-        pval = float(2.0 * student_t.sf(abs(t_stat), df=n - 1))
-    except ImportError:
-        # Aproximação normal com correção de Cornfield-Tukey para gl = n - 1
-        gl = n - 1
-        z = abs(t_stat) * (1.0 - 1.0 / (4.0 * gl)) / math.sqrt(1.0 + (t_stat ** 2) / (2.0 * gl))
-        pval = float(math.erfc(z / math.sqrt(2.0)))
-    return float(t_stat), min(1.0, max(0.0, pval))
-
-
-def aplicar_holm_bonferroni(pvalores: list[float]) -> list[float]:
-    """Ajusta uma família de p-valores pelo procedimento sequencial de Holm-Bonferroni."""
-    m = len(pvalores)
-    if m == 0:
-        return []
-    ordem = sorted(range(m), key=lambda i: pvalores[i])
-    ajustados = [0.0] * m
-    acum_max = 0.0
-    for pos, idx in enumerate(ordem):
-        p_adj = min(1.0, pvalores[idx] * (m - pos))
-        acum_max = max(acum_max, p_adj)
-        ajustados[idx] = acum_max
-    return ajustados
 
 
 # ------------------------------------------------------------------------------------------ worker paralelo

@@ -31,3 +31,17 @@ def test_consolidar_tornado_ordena_por_amplitude():
     dfs = consolidar(res)
     amps = list(dfs["tornado"]["ciclo_com_h_amplitude"])
     assert amps == sorted(amps, reverse=True)
+
+
+def test_fatores_enchimento_e_vazao_atuam_no_modo_deterministico(grafo):
+    """Garante que `eclusa_fator_enchimento` e `terminal_fator_vazao` têm efeito também com `estocastico=False`."""
+    from htp import GeometriaEclusa, Parametros, Roteador, comboio_padrao, criar_contexto, rodar_cenario
+
+    geo = GeometriaEclusa(grafo, "EST22")
+    c0, c1 = comboio_padrao("C0", linhas=1), comboio_padrao("C1", linhas=1)
+    r = Roteador(grafo).rota(geo.pontas["jusante"], geo.pontas["montante"], c0)
+    t_base = rodar_cenario(grafo, [(c0, r, 0.0)], Parametros(eclusa_fator_enchimento=1.0), estocastico=False).env.now
+    t_alto = rodar_cenario(grafo, [(c1, r, 0.0)], Parametros(eclusa_fator_enchimento=1.2), estocastico=False).env.now
+    assert t_alto > t_base
+    assert (t_alto - t_base) == pytest.approx(0.2 * criar_contexto(grafo).config_eclusas["EST22"].tempo_enchimento_s)
+
